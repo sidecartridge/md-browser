@@ -10,7 +10,7 @@
 // test is the one that ships. The files the pages load from public CDNs come
 // from emu/content/cdn/ (tools/dev/fetch_content.py). Any other request that
 // leaves this computer fails and is listed in page.leaks.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -34,7 +34,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
     '--disable-background-networking', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   // If this script is killed, its end of the pipe closes and the shell takes
   // Chrome down with it.
-  const guard = spawn('/bin/sh', ['-c', 'read _; kill "$1" 2>/dev/null; rm -rf "$2"', 'guard', proc.pid, profile],
+  const guard = spawn('/bin/sh', ['-c', 'read _; kill "$1" 2>/dev/null; sleep 1; rm -rf "$2"; pkill -f -- "$2"', 'guard', proc.pid, profile],
     { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
   const endpoint = await new Promise((done, fail) => {
     let text = '';
@@ -156,6 +156,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
       const gone = new Promise(done => proc.on('exit', done));
       proc.kill();
       await Promise.race([gone, sleep(3000).then(() => proc.kill('SIGKILL'))]);
+      spawnSync('pkill', ['-f', '--', profile]);  // helpers that outlived it
       proc.stderr.destroy();  // Chrome's helpers can keep it open, and node would wait for them
       rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
     },
