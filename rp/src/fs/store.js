@@ -207,7 +207,7 @@ const Store = (() => {
   }
 
   // One crew's games by collection number, as they came out
-  const byNumber = games => games.toSorted((a, b) => a.number.localeCompare(b.number, 'en', { numeric: true }));
+  const byNumber = games => [...games].sort((a, b) => a.number.localeCompare(b.number, 'en', { numeric: true }));
 
   return {
     LETTERS, StoreError, limits, crc32, hex, cardName, search, load, read, splitDisk, crews, byNumber,

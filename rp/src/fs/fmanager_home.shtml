@@ -435,7 +435,7 @@
           const entry = uploads[index];
           const file = entry.file;
           const token = Math.random().toString(36).substr(2, 9);
-          let started = false;
+          let started = false, ending = false;
           // The next step, unless the user has cancelled
           const call = async (what, args = '', options) => {
             if (this.uploads !== uploads) throw new Error('cancelled');
@@ -462,10 +462,12 @@
               }
               entry.progress = ((i + 1) / totalChunks) * 100;
             }
+            ending = true;
             await call('end', `&size=${file.size}`);
           } catch (e) {
             if (this.uploads === uploads) {
-              const kept = started ? ' If the card had a file with that name, it is still there.' : '';
+              // No answer to the last step: the file may be in its place already
+              const kept = started && !(ending && e instanceof TypeError) ? ' If the card had a file with that name, it is still there.' : '';
               this.showBanner(`${file.name} was not uploaded: ${e.message}.${kept}`, 'error');
               this.uploading = false;
             }

@@ -112,6 +112,45 @@ test('one crew, alone and with a letter or a search', async () => {
   await page.until(`document.querySelector('.games-heading h2').textContent === 'Zinc-Bug'`);
 });
 
+// The chips that look enabled, and those with a link: always the same ones
+const looks = () => page.eval(`JSON.stringify([...document.querySelectorAll('.games-crew')].filter(e => e.getClientRects().length)
+  .map(e => [e.hasAttribute('href'), getComputedStyle(e).color !== 'rgb(135, 147, 161)']))`).then(JSON.parse);
+
+test('a crew with nothing has no link and looks so, also after Back', async () => {
+  await open('#find=pepper&crew=Zinc-Bug');
+  const before = await looks();
+  assert.ok(before.some(([link]) => !link) && before.every(([link, on]) => link === on), JSON.stringify(before));
+  await page.eval(`location.hash = document.querySelector('.game-card').getAttribute('href')`);
+  await page.until(`document.querySelector('.game h2')?.getClientRects().length`);
+  assert.ok((await looks()).every(([link, on]) => link && on));
+  await page.eval('history.back()');
+  await page.until(`document.querySelector('.games-heading h2').textContent.includes('pepper')`);
+  assert.deepEqual(await looks(), before);
+});
+
+test('a search that only other crews have says so', async () => {
+  await open('#find=pepper&crew=Homebrew');
+  assert.deepEqual(await titles(), []);
+  assert.ok(await page.eval(`document.body.innerText.includes('Homebrew has nothing with these words. Other crews have.')`));
+  await crew('Zinc-Bug');
+  await page.until(`document.querySelector('.games-heading h2').textContent === '“pepper” · Zinc-Bug'`);
+  assert.equal(await page.eval(`document.querySelector('.games-crew[aria-current="true"]').textContent.includes('Zinc-Bug')`), true);
+});
+
+test('Show more: 200 games at a time, and the keyboard goes on', async () => {
+  await open('#crew=Zinc-Bug');
+  // More games than the made-up storage has
+  await page.eval(`(() => { const d = Alpine.$data(document.querySelector('.games-grid')), g = d.shown[0].game; d.list(Array.from({ length: 450 }, (_, n) => ({ ...g, id: n + 1, pic: null }))); })()`);
+  const cards = n => page.until(`document.querySelectorAll('.game-card').length === ${n}`);
+  await cards(200);
+  await page.click('.games-more');
+  await cards(400);
+  await page.click('.games-more');
+  await cards(450);
+  assert.equal(await page.eval(`document.querySelector('.games-more').getClientRects().length`), 0);
+  await page.until(`[...document.querySelectorAll('.game-card')].indexOf(document.activeElement) === 400`);
+});
+
 test('a crew opens from its address, whatever is in its name', async () => {
   await open('#crew=' + encodeURIComponent('Tin: Pot? A'));
   assert.deepEqual([await heading(), (await titles()).length], ['Tin: Pot? A', 2]);
@@ -138,6 +177,9 @@ test('fits a phone', async () => {
   await open('#A');
   assert.equal(await page.eval('document.documentElement.scrollWidth'), 390);
   await page.shot(join(dev.dir, 'phone.png'));
+  // Sideways, the search box goes away with the page
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true });
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.games-search')).position`), 'static');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 });
 

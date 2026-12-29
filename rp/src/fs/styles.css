@@ -1414,7 +1414,7 @@ th.sorted {
   color: #fff;
 }
 
-.games-crew.is-disabled {
+.games-crew:not([href]) {
   background: none;
   color: #8793a1;
 }
@@ -1649,11 +1649,13 @@ th.sorted {
   line-height: 1.5;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 600px), (max-height: 600px) {
   .games-search {
     position: static;
   }
+}
 
+@media (max-width: 600px) {
   .games-letters {
     grid-template-columns: repeat(auto-fit, minmax(2.2rem, 1fr));
   }

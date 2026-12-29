@@ -173,7 +173,8 @@ test('crew and collection number', () => {
   }
   const games = ['D-Bug 10', 'D-Bug 9', 'Automation 1', 'D-Bug 9 B'].map(Store.splitDisk);
   assert.deepEqual(Store.crews(games), [{ name: 'D-Bug', games: 3 }, { name: 'Automation', games: 1 }]);
-  assert.deepEqual(Store.byNumber(games.filter(g => g.crew === 'D-Bug')).map(g => g.number), ['9', '9 B', '10']);
+  // Browsers of 2022 have no toSorted
+  assert.deepEqual(Store.byNumber(Object.assign(games.filter(g => g.crew === 'D-Bug'), { toSorted: undefined })).map(g => g.number), ['9', '9 B', '10']);
 });
 
 test('names for the card', () => {

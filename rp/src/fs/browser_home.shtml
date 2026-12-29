@@ -179,8 +179,11 @@
           this.shown = games.slice(0, long[at] || STEP).map(game => ({ game }));
         },
         showMore() {
-          long[at] = this.shown.length + STEP;
+          const first = this.shown.length;
+          long[at] = first + STEP;
           this.list(listed);
+          // The button may be gone: the keyboard goes on at the first new game
+          this.$nextTick(() => document.querySelectorAll('.games-grid .game-card')[first].focus({ preventScroll: true }));
         },
         // Every crew keeps its place, with how many of these games it has
         crewsIn(games) {
@@ -190,7 +193,7 @@
         // The same letter or search, of another crew or of all
         crewAddress(crew) {
           const what = this.view === 'letter' ? this.letter : this.view === 'find' ? 'find=' + encodeURIComponent(this.query) : '';
-          return '#' + [what, crew && 'crew=' + encodeURIComponent(crew)].filter(Boolean).join('&');
+          return '#' + ([what, crew && 'crew=' + encodeURIComponent(crew)].filter(Boolean).join('&') || 'new');
         },
         typed() {
           const hash = [this.query.trim() && 'find=' + encodeURIComponent(this.query), this.crew && 'crew=' + encodeURIComponent(this.crew)]
@@ -214,6 +217,10 @@
           }
           if (this.view === 'crew' && this.found > this.shown.length) return `The first ${this.shown.length}, by collection number.`;
           return '';
+        },
+        nothing() {
+          if (this.view !== 'find') return 'This crew has no game with this letter.';
+          return this.crews.some(c => c.games) ? `${this.crew} has nothing with these words. Other crews have.` : 'No game, publisher or disk has these words.';
         },
         about(game) { return [game.publisher, game.year || ''].filter(Boolean).join(' · '); },
         day(date) { return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }); },
@@ -485,7 +492,7 @@
             <a :href="crewAddress('')" class="games-crew" :class="{'is-active': !crew}" :aria-current="!crew">All</a>
             <template x-for="c in crews" :key="c.name">
               <a :href="c.games ? crewAddress(c.name) : null" class="games-crew" :aria-current="crew === c.name"
-                :class="{'is-active': crew === c.name, 'is-disabled': !c.games}"><span x-text="c.name"></span>
+                :class="{'is-active': crew === c.name}"><span x-text="c.name"></span>
                 <small x-text="' ' + c.games.toLocaleString()"></small></a>
             </template>
           </div>
@@ -566,7 +573,7 @@
           </div>
           <p class="games-note" x-show="note()" x-text="note()"></p>
           <p class="games-note" x-show="!found && view !== 'game'"
-            x-text="view === 'find' ? 'No game, publisher or disk has these words.' : 'This crew has no game with this letter.'"></p>
+            x-text="nothing()"></p>
           <div class="games-grid">
             <template x-for="{ game, date } in shown" :key="game.id">
               <a class="game-card" :href="'#game=' + Store.hex(game.id)">
