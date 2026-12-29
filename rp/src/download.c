@@ -28,8 +28,50 @@ static bool redirectPending = false;  // A Location target awaits re-issue
 static char redirectUrl[DOWNLOAD_BUFFLINE_SIZE] = {0};
 static char dispositionName[DOWNLOAD_FILENAME_SIZE] = {0};
 
-// Close and remove the destination file after a failed transfer so no
-// partial or bogus content (error pages, redirect stubs) is left behind.
+// Build "<folder>/<name><suffix>". False when it does not fit: a path is never
+// cut short.
+static bool buildPath(char *out, size_t outLen, const char *name,
+                      const char *suffix) {
+  int len = snprintf(out, outLen, "%s/%s%s", dst_folder, name, suffix);
+  return len > 0 && (size_t)len < outLen;
+}
+
+// Give the finished download its final name. A file that already has it is
+// set aside first and deleted last, so a power cut at any point leaves the old
+// file, the new one or both on the card, never neither.
+static bool moveIntoPlace(const char *name) {
+  char finalPath[DOWNLOAD_BUFFLINE_SIZE];
+  char oldPath[DOWNLOAD_BUFFLINE_SIZE];
+  if (!buildPath(finalPath, sizeof(finalPath), name, "")) {
+    return false;
+  }
+  bool replacing = f_stat(finalPath, NULL) == FR_OK;
+  if (replacing) {
+    if (!buildPath(oldPath, sizeof(oldPath), name, ".old") ||
+        f_rename(finalPath, oldPath) != FR_OK) {
+      // A ".old" already there may be all that a power cut left of a file
+      downloadErrorOverride =
+          "Cannot set the old file aside: is there one ending in .old?";
+      return false;
+    }
+  }
+  FRESULT res = f_rename(filepath, finalPath);
+  if (res != FR_OK) {
+    DPRINTF("Rename to %s failed: %i\n", finalPath, res);
+    if (replacing) {
+      f_rename(oldPath, finalPath);
+    }
+    return false;
+  }
+  if (replacing) {
+    f_chmod(oldPath, 0, AM_RDO);
+    f_unlink(oldPath);
+  }
+  return true;
+}
+
+// Close and remove the partial file after a failed transfer so no partial or
+// bogus content (error pages, redirect stubs) is left behind.
 static void cleanupFailedDownloadFile(void) {
   f_close(&file);
   if (filepath[0] != '\0') {
@@ -376,7 +418,9 @@ static void httpClientResultCompleteFn(__unused void *arg,
     httpStatusFailed = true;
   }
 
-  if (err == ERR_OK && statusOk &&
+  // httpcResult tells a transfer the server cut short, or a timeout, which
+  // both arrive with err == ERR_OK.
+  if (httpcResult == HTTPC_RESULT_OK && err == ERR_OK && statusOk &&
       downloadStatus != DOWNLOAD_STATUS_FAILED) {
     downloadStatus = DOWNLOAD_STATUS_COMPLETED;
   } else {
@@ -430,9 +474,14 @@ download_err_t download_start() {
   httpStatusFailed = false;
   dispositionName[0] = '\0';
 
-  // Concatane in filename the folder and filename
+  // Download next to the final name, which download_finish gives it: until
+  // then a file that already has that name stays as it is.
   char filename[DOWNLOAD_BUFFLINE_SIZE] = {0};
-  snprintf(filename, sizeof(filename), "%s/%s", dst_folder, fileUrl.filename);
+  if (!buildPath(filename, sizeof(filename), fileUrl.filename, ".part")) {
+    downloadErrorOverride = "The folder and the file name are too long";
+    downloadStatus = DOWNLOAD_STATUS_FAILED;
+    return DOWNLOAD_CANNOTOPENFILE_ERROR;
+  }
   snprintf(filepath, sizeof(filepath), "%s", filename);
 
   // Close any previously open handle
@@ -559,19 +608,14 @@ download_err_t download_finish() {
     return DOWNLOAD_FORCEDABORT_ERROR;
   }
 
-  // Apply the server-provided filename (Content-Disposition), if any
-  if (dispositionName[0] != '\0' &&
-      strcmp(dispositionName, fileUrl.filename) != 0) {
-    char newPath[DOWNLOAD_BUFFLINE_SIZE];
-    snprintf(newPath, sizeof(newPath), "%s/%s", dst_folder, dispositionName);
-    f_unlink(newPath);  // Overwrite semantics, same as the direct path
-    res = f_rename(filepath, newPath);
-    if (res == FR_OK) {
-      DPRINTF("Renamed to Content-Disposition name: %s\n", newPath);
-      snprintf(filepath, sizeof(filepath), "%s", newPath);
-    } else {
-      DPRINTF("Rename to %s failed: %i (keeping URL name)\n", newPath, res);
+  // The server-provided name (Content-Disposition) wins over the URL's
+  if (!moveIntoPlace(dispositionName[0] != '\0' ? dispositionName
+                                                : fileUrl.filename)) {
+    f_unlink(filepath);
+    if (downloadErrorOverride == NULL) {
+      downloadErrorOverride = "Cannot rename file";
     }
+    return DOWNLOAD_CANNOTRENAMEFILE_ERROR;
   }
   DPRINTF("File downloaded\n");
 
