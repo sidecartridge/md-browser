@@ -40,6 +40,8 @@
           sectorsPerTrack: 0
         },
         navMenuOpen: false,
+        detailVisible: false,
+        detailFile: {},
         // Upload in progress flag
         uploading: false,
         uploads: [],
