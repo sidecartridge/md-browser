@@ -13,6 +13,9 @@
 
 #include "miniz.h"
 
+// The end of the name of a file that is still arriving
+#define DOWNLOAD_TEMP_SUFFIX ".downloading"
+
 #define DOWNLOAD_NOT_AS_LISTED \
   "The file did not arrive as listed: reload the page and try again"
 
@@ -34,6 +37,7 @@ static char redirectUrl[DOWNLOAD_BUFFLINE_SIZE] = {0};
 static char dispositionName[DOWNLOAD_FILENAME_SIZE] = {0};
 static download_expected_t expected = {0};
 static bool hasExpected = false;
+static uint32_t announcedBytes = UINT32_MAX;  // UINT32_MAX: not said
 static uint32_t receivedBytes = 0;
 static uint32_t receivedCrc = 0;
 static uint32_t requestId = 0;
@@ -56,7 +60,12 @@ static bool moveIntoPlace(const char *name) {
   if (!buildPath(finalPath, sizeof(finalPath), name, "")) {
     return false;
   }
-  bool replacing = f_stat(finalPath, NULL) == FR_OK;
+  FILINFO there;
+  bool replacing = f_stat(finalPath, &there) == FR_OK;
+  if (replacing && (there.fattrib & AM_DIR)) {
+    downloadErrorOverride = "A folder already has that name";
+    return false;
+  }
   if (replacing && hasExpected && !expected.replace) {
     downloadErrorOverride = "A file with that name already exists";
     return false;
@@ -66,7 +75,9 @@ static bool moveIntoPlace(const char *name) {
         f_rename(finalPath, oldPath) != FR_OK) {
       // A ".old" already there may be all that a power cut left of a file
       downloadErrorOverride =
-          "Cannot set the old file aside: is there one ending in .old?";
+          f_stat(oldPath, NULL) == FR_OK
+              ? "Rename or delete the old file ending in .old first"
+              : "Cannot replace the file that has that name";
       return false;
     }
   }
@@ -153,11 +164,13 @@ static bool parseDispositionFilename(const char *value, char *out,
         memmove(out, base + 1, strlen(base + 1) + 1);
       }
       for (char *c = out; *c != '\0'; c++) {
-        if (strchr("\\/:*?\"<>|", *c) != NULL) {
+        if ((unsigned char)*c < ' ' || *c == 0x7F ||
+            strchr("\\/:*?\"<>|", *c) != NULL) {
           *c = '_';
         }
       }
-      return out[0] != '\0';
+      // Nothing but dots and spaces is no name: the URL's is used
+      return out[strspn(out, ". ")] != '\0';
     }
     param++;
   }
@@ -271,9 +284,24 @@ static int parseUrl(const char *url, download_url_components_t *components,
   return 0;  // Success.
 }
 
+// End a transfer from its receive callback. lwIP tells the result callback,
+// which removes the partial file, before this returns; ERR_ABRT then says that
+// the connection is gone. Without the abort it would live on, and its end
+// would fall on the next download.
+static err_t abortTransfer(struct altcp_pcb *conn, struct pbuf *ptr) {
+  downloadStatus = DOWNLOAD_STATUS_FAILED;
+  pbuf_free(ptr);  // The recv callback owns the pbuf
+#if FMANAGER_DOWNLOAD_HTTPS == 1
+  altcp_abort(conn);
+#else
+  tcp_abort(conn);
+#endif
+  return ERR_ABRT;
+}
+
 // Save body to file
 static err_t httpClientReceiveFileFn(__unused void *arg,
-                                     __unused struct altcp_pcb *conn,
+                                     struct altcp_pcb *conn,
                                      struct pbuf *ptr, err_t err) {
   // Check for null input or errors
   if (ptr == NULL) {
@@ -284,18 +312,14 @@ static err_t httpClientReceiveFileFn(__unused void *arg,
 
   if (err != ERR_OK) {
     DPRINTF("Error receiving file: %i\n", err);
-    downloadStatus = DOWNLOAD_STATUS_FAILED;
-    pbuf_free(ptr);  // The recv callback owns the pbuf; free before aborting
-    return ERR_VAL;  // Invalid input or error occurred
+    return abortTransfer(conn, ptr);
   }
 
   // Allocate buffer to hold pbuf content
   char *buffc = malloc(ptr->tot_len);
   if (buffc == NULL) {
     DPRINTF("Error allocating memory\n");
-    downloadStatus = DOWNLOAD_STATUS_FAILED;
-    pbuf_free(ptr);  // Free the pbuf before aborting to avoid pool starvation
-    return ERR_MEM;  // Memory allocation failed
+    return abortTransfer(conn, ptr);
   }
 
   // Use pbuf_copy_partial to copy the pbuf content to the buffer
@@ -319,9 +343,7 @@ static err_t httpClientReceiveFileFn(__unused void *arg,
     DPRINTF("Error writing to file: %i\n", res);
     downloadErrorOverride = (res == FR_OK) ? "The microSD card is full"
                                            : "Cannot write to the microSD card";
-    downloadStatus = DOWNLOAD_STATUS_FAILED;
-    pbuf_free(ptr);  // e.g. SD card full: free before aborting, don't leak pool
-    return ERR_ABRT;  // Abort on failure
+    return abortTransfer(conn, ptr);
   }
 
   // Acknowledge that we received the data
@@ -341,7 +363,8 @@ static err_t httpClientReceiveFileFn(__unused void *arg,
 // Function to parse headers and check Content-Length
 static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
                                          __unused void *arg, struct pbuf *hdr,
-                                         u16_t hdrLen, u32_t contentLen) {
+                                         u16_t hdrLen,
+                                         __unused u32_t contentLen) {
   char *headerData = malloc(hdrLen + 1);
 
   if (headerData == NULL) {
@@ -387,11 +410,12 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
     }
   }
 
-  // Only 2xx responses carry the requested content. Abort anything else
+  // Only 200, and 203 from a proxy, carry the requested content; 204, for
+  // one, has none. Abort anything else
   // before the body is delivered, so an error page is never written to
   // the destination file. Returning non-OK makes lwIP close the
   // connection with HTTPC_RESULT_LOCAL_ABORT.
-  if (httpStatus < 200 || httpStatus >= 300) {
+  if (httpStatus != 200 && httpStatus != 203) {
     DPRINTF("HTTP status %d: aborting transfer before body\n", httpStatus);
     free(headerData);
     httpStatusFailed = true;
@@ -399,11 +423,28 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
     return ERR_ABRT;
   }
 
+  // lwIP hands over a chunked body as it comes, with its framing inside
+  char value[32];
+  if (findHeaderValue(headerData, "Transfer-Encoding:", value,
+                      sizeof(value)) &&
+      strcasecmp(value, "identity") != 0) {
+    DPRINTF("Transfer-Encoding: %s\n", value);
+    free(headerData);
+    downloadErrorOverride = "The server sends this file in an unsupported way";
+    downloadStatus = DOWNLOAD_STATUS_FAILED;
+    return ERR_ABRT;
+  }
+
+  // lwIP only knows "Content-Length" written like that; servers may write it
+  // in lower case
+  if (findHeaderValue(headerData, "Content-Length:", value, sizeof(value))) {
+    announcedBytes = (uint32_t)strtoul(value, NULL, 10);
+  }
+
   // Nothing to receive when the size already says it is another file
-  // (UINT32_MAX: the server did not say)
-  if (hasExpected && contentLen != UINT32_MAX &&
-      contentLen != expected.size) {
-    DPRINTF("%u bytes instead of %u\n", (unsigned)contentLen,
+  if (hasExpected && announcedBytes != UINT32_MAX &&
+      announcedBytes != expected.size) {
+    DPRINTF("%u bytes instead of %u\n", (unsigned)announcedBytes,
             (unsigned)expected.size);
     free(headerData);
     downloadErrorOverride = DOWNLOAD_NOT_AS_LISTED;
@@ -419,6 +460,8 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
     if (parseDispositionFilename(disposition, dispositionName,
                                  sizeof(dispositionName))) {
       DPRINTF("Content-Disposition filename: %s\n", dispositionName);
+    } else {
+      dispositionName[0] = '\0';
     }
   }
 
@@ -506,6 +549,7 @@ download_err_t download_start() {
   lastHttpStatus = 0;
   httpStatusFailed = false;
   dispositionName[0] = '\0';
+  announcedBytes = UINT32_MAX;
   receivedBytes = 0;
   receivedCrc = MZ_CRC32_INIT;
   if (hasExpected) {
@@ -515,7 +559,8 @@ download_err_t download_start() {
   // Download next to the final name, which download_finish gives it: until
   // then a file that already has that name stays as it is.
   char filename[DOWNLOAD_BUFFLINE_SIZE] = {0};
-  if (!buildPath(filename, sizeof(filename), fileUrl.filename, ".part")) {
+  if (!buildPath(filename, sizeof(filename), fileUrl.filename,
+                 DOWNLOAD_TEMP_SUFFIX)) {
     downloadErrorOverride = "The folder and the file name are too long";
     downloadStatus = DOWNLOAD_STATUS_FAILED;
     return DOWNLOAD_CANNOTOPENFILE_ERROR;
@@ -590,10 +635,7 @@ download_err_t download_start() {
   int result = http_client_request_async(cyw43_arch_async_context(), &request);
   if (result != 0) {
     DPRINTF("Error initializing the download: %i\n", result);
-    res = f_close(&file);
-    if (res != FR_OK) {
-      DPRINTF("Error closing file %s: %i\n", filename, res);
-    }
+    cleanupFailedDownloadFile();
     downloadStatus = DOWNLOAD_STATUS_FAILED;
     return DOWNLOAD_CANNOTSTARTDOWNLOAD_ERROR;
   }
@@ -637,12 +679,20 @@ download_err_t download_finish() {
   int res = f_close(&file);
   if (res != FR_OK) {
     DPRINTF("Error closing tmp file: %i\n", res);
+    f_unlink(filepath);
     return DOWNLOAD_CANNOTCLOSEFILE_ERROR;
   }
   DPRINTF("Downloaded.\n");
 
   if (downloadStatus != DOWNLOAD_STATUS_COMPLETED) {
     DPRINTF("Error downloading: %i\n", downloadStatus);
+    return DOWNLOAD_FORCEDABORT_ERROR;
+  }
+
+  if (announcedBytes != UINT32_MAX && receivedBytes != announcedBytes) {
+    DPRINTF("%u bytes of %u\n", (unsigned)receivedBytes,
+            (unsigned)announcedBytes);
+    f_unlink(filepath);
     return DOWNLOAD_FORCEDABORT_ERROR;
   }
 

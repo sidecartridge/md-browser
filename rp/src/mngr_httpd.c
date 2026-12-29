@@ -2145,7 +2145,7 @@ static bool store_path_is_valid(const char *path) {
 static bool card_name_is_valid(const char *name) {
   size_t len = strlen(name);
   if (len == 0 || name[0] == ' ' || name[0] == '.' || name[len - 1] == ' ' ||
-      name[len - 1] == '.') {
+      name[len - 1] == '.' || strstr(name, "..") != NULL) {
     return false;
   }
   for (const char *c = name; *c != '\0'; c++) {
@@ -2160,8 +2160,8 @@ static bool card_name_is_valid(const char *name) {
  * Parameters: folder; path, inside the storage; name, on the card; size and
  * crc (CRC-32, 8 hex digits), as the storage lists them; replace=1 to replace
  * a file that has the name, which is otherwise refused with "exists":true.
- * Answers like download_status.cgi. The file is on the card when "done"
- * reaches this answer's "id".
+ * Answers like download_status.cgi. The file is on the card when "done" is
+ * this answer's "id"; once "id" is another, a later download took its place.
  */
 static const char *cgi_store_get(int iIndex, int iNumParams, char *pcParam[],
                                  char *pcValue[]) {
@@ -2207,7 +2207,9 @@ static const char *cgi_store_get(int iIndex, int iNumParams, char *pcParam[],
         strcpy(wanted.name, value);
       }
     } else if (!strcmp(pcParam[i], "size")) {
-      wanted.size = (uint32_t)strtoul(value, NULL, 10);
+      if (strspn(value, "0123456789") == strlen(value)) {
+        wanted.size = (uint32_t)strtoul(value, NULL, 10);
+      }
     } else if (!strcmp(pcParam[i], "crc")) {
       char *end = NULL;
       wanted.crc = (uint32_t)strtoul(value, &end, 16);

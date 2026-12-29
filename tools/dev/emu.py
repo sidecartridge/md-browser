@@ -46,6 +46,12 @@ def hatari():
     sys.exit("emu.py: no EmuMD Hatari: run tools/dev/build_hatari_fork.sh")
 
 
+LIMITED = """import os, resource, signal, sys
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
+os.execv(sys.argv[2], sys.argv[2:])"""
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -53,11 +59,13 @@ def free_port():
 
 
 class Device:
-    def __init__(self, port=0, sd=None, settings=None, name="run", flash=None, firmware=FIRMWARE):
+    def __init__(self, port=0, sd=None, settings=None, name="run", flash=None, firmware=FIRMWARE,
+                 file_limit=None):
         self.port = port or free_port()
         self.settings = settings or {}
         self.flash = flash          # a flash image to start from, instead of a blank one
         self.firmware = firmware
+        self.file_limit = file_limit  # bytes: writing more to one file fails, as on a full card
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self.dir = RUNS / f"{stamp}-{os.getpid()}-{next(_count)}-{name}"
         self.sd = Path(sd).resolve() if sd else self.dir / "sd"
@@ -72,8 +80,9 @@ class Device:
         # Hatari itself, not mdfw run: it ignores SIGTERM, and a leftover would
         # keep the port and answer the next test with the old firmware.
         with open(self.dir / "log.txt", "a") as log:
+            limit = [sys.executable, "-c", LIMITED, str(self.file_limit)] if self.file_limit else []
             proc = subprocess.Popen(
-                [str(hatari()), "--configfile", os.devnull, "--tos", str(TOS), "--machine", "st",
+                [*limit, str(hatari()), "--configfile", os.devnull, "--tos", str(TOS), "--machine", "st",
                  "--harddrive", "none", "--md-sd", str(self.sd), "--md-option", f"flash={flash}",
                  "--md-verbose", "on", "--sound", "off", "--fast-boot", "on", "--fast-forward", "on",
                  *extra, "--md-firmware", str(self.firmware)],
