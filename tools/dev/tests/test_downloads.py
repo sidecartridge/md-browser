@@ -1,6 +1,7 @@
 """Downloads to the card ("Upload from URL") that work."""
 import sys
 import unittest
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -31,6 +32,23 @@ class Downloads(DownloadCase):
         # What public authorities now issue: github.com, for one
         self.assertEqual(self.download("SMALL.TXT", base=self.tls["sha384"])["error"], "")
         self.assertEqual((self.path / "SMALL.TXT").read_bytes(), FILES["SMALL.TXT"])
+
+    def test_name_given_by_the_server(self):
+        for name, want in (("Their name.ST", "Their name.ST"), ("a/b?.ST", "b_.ST"), (".", "SMALL.TXT")):
+            self.assertEqual(self.download("_named/SMALL.TXT?" + urllib.parse.urlencode({"name": name}))["error"], "", name)
+            self.assertEqual([p.name for p in self.path.iterdir()], [want])
+            (self.path / want).unlink()
+
+    def test_empty_file(self):
+        self.assertEqual(self.download("EMPTY.BIN")["error"], "")
+        self.assertEqual((self.path / "EMPTY.BIN").read_bytes(), b"")
+
+    def test_other_files_with_like_names(self):
+        for name in ("SMALL.TXT.part", "SMALL.TXT.bak"):
+            (self.path / name).write_bytes(b"mine")
+        self.assertEqual(self.download("SMALL.TXT")["error"], "")
+        self.assertEqual((self.path / "SMALL.TXT.part").read_bytes(), b"mine")
+        self.assertEqual(len(list(self.path.iterdir())), 3)
 
     def test_replaces_a_file(self):
         mine = self.path / "SMALL.TXT"

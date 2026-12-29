@@ -27,6 +27,9 @@ Failures for one file, by a prefix on its path (any served path):
   /_redirect/<path>   302 to /<path> (a host-relative Location)
   /_chunked/<path>    the file with Transfer-Encoding: chunked (a client that saves the body
                       as it comes must refuse it, or the framing ends up in the file)
+  /_lowercase/<path>  as _truncated, with the header's name in lower case
+  /_204/<path>        204 No Content
+  /_named/<path>?name=X   the file, with X as its name in Content-Disposition
   /_direct/<path>     the file as it is, whatever the fail knob says
 
   /_knobs?latency=250&kbps=150&first_byte=0&drop=0.1   change the knobs (any of them); answers them
@@ -59,7 +62,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 LOG = HERE / "logs" / "content_server.log"
 FAILURES = ("_404", "_500", "_html200", "_truncated", "_stall", "_drop", "_slow", "_redirect",
-            "_chunked", "_direct")
+            "_chunked", "_lowercase", "_204", "_named", "_direct")
 HTML_ERROR = (b"<!DOCTYPE html><html><head><title>Sign in</title></head>"
               b"<body><h1>Please sign in to the network</h1></body></html>\n")
 LOG_LOCK = threading.Lock()
@@ -107,10 +110,12 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
                 self.send_header("Access-Control-Allow-Origin", "*")
             super().end_headers()
 
-        def headers_only(self, code: int, length: int, ctype: str) -> None:
+        def headers_only(self, code: int, length: int, ctype: str, size="Content-Length", name=None) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(length))
+            self.send_header(size, str(length))
+            if name is not None:
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.send_header("Connection", "close")
             self.end_headers()
 
@@ -176,6 +181,11 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
                 return self.log(302, 0, started)
             if failure == "_404":
                 return self.plain(404, b"<html><body>404 Not Found</body></html>\n", "text/html", started)
+            if failure == "_204":
+                self.send_response(204)
+                self.send_header("Connection", "close")
+                self.end_headers()
+                return self.log(204, 0, started)
             if failure == "_500":
                 return self.plain(500, b"<html><body>500 Internal Server Error</body></html>\n", "text/html", started)
             if failure == "_html200":
@@ -192,14 +202,16 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
                 self.wfile.write(b"0\r\n\r\n")
                 return self.log(200, len(data), started)
-            self.headers_only(200, len(data), "application/octet-stream")
+            self.headers_only(200, len(data), "application/octet-stream",
+                              size="content-length" if failure == "_lowercase" else "Content-Length",
+                              name=urllib.parse.parse_qs(url.query)["name"][0] if failure == "_named" else None)
             if failure == "_stall":
                 self.wfile.write(data[:min(len(data), 512)]); self.wfile.flush()
                 self.log(200, min(len(data), 512), started)
                 time.sleep(600)
                 return
             cut = None
-            if failure in ("_truncated", "_drop") or (drop and random.random() < drop):
+            if failure in ("_truncated", "_lowercase", "_drop") or (drop and random.random() < drop):
                 cut = len(data) // 2
             self.body(data, 4 if failure == "_slow" else kbps, first, cut, started)
             if cut is not None:
