@@ -245,6 +245,19 @@ void __not_in_flash_func(mngr_loop)() {
   }
 }
 
+// On a Pico W this pin is read through the Wi-Fi chip. Asked on every pass, it
+// kept the radio busy, and an answer that did not come read as no cable. Now a
+// failure keeps the last answer.
+static bool usbCablePresent(void) {
+  static bool present = false;
+  static absolute_time_t nextRead = {0};
+  if (time_reached(nextRead)) {
+    nextRead = make_timeout_time_ms(USB_CABLE_READ_MS);
+    (void)cyw43_gpio_get(&cyw43_state, CYW43_WL_GPIO_VBUS_PIN, &present);
+  }
+  return present;
+}
+
 int mngr_init() {
   // Initialize the network
   int err = network_initChipOnly();
@@ -417,7 +430,7 @@ int mngr_init() {
     mngr_loop();
 
     // Disable the USB if nothing is mounted
-    if (!cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) && usbInitialized) {
+    if (!usbCablePresent() && usbInitialized) {
       // Disconnect the USB mass storage
       DPRINTF("Disconnecting the USB mass storage...\n");
       tud_disconnect();
@@ -438,7 +451,7 @@ int mngr_init() {
       tud_task();  // tinyusb device task
     }
 
-    if (cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) && (!usbInitialized)) {
+    if (usbCablePresent() && (!usbInitialized)) {
       DPRINTF("USB VBUS is high, starting USB mass storage...\n");
       usb_mass_init();
 

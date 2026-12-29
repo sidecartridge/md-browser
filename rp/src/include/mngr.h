@@ -37,6 +37,8 @@
 #include "tprotocol.h"
 #include "usb_mass.h"
 
+#define USB_CABLE_READ_MS 250  // how often the USB cable is looked for
+
 #define ADDRESS_HIGH_BIT 0x8000  // High bit of the address
 
 #ifndef ROM3_GPIO
