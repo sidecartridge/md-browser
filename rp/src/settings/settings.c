@@ -232,8 +232,10 @@ int settings_init(SettingsContext *ctx,
   DPRINTF("Default entries count: %d\n", defaultNumEntries);
 
   // 3) Prepare the configData structure
+  // Zeroed: settings_save writes the whole buffer, and what followed the last
+  // entry used to reach the flash as whatever the heap held.
   ctx->configData.entries =
-      (SettingsConfigEntry *)malloc(ctx->flashSettingsSize);
+      (SettingsConfigEntry *)calloc(1, ctx->flashSettingsSize);
   if (!ctx->configData.entries) {
     DPRINTF("Error: Unable to allocate memory for config entries.\n");
     return -1;
