@@ -8,13 +8,16 @@
 #   tools/dev/check.sh NAME...    only the suites whose names contain NAME
 #
 # Exits 0 only when everything passed. Each suite's output is in
-# tools/dev/logs/check/. The device build is build.sh's, not checked here.
+# tools/dev/logs/check/, its cards, flash and pictures in runs/ there; the next
+# check clears both. The device build is build.sh's, not checked here.
 
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 LOGS=tools/dev/logs/check
 mkdir -p "$LOGS"
 rm -f "$LOGS"/*.out
+export EMU_RUNS="$PWD/$LOGS/runs"  # the cards and flash of this check only
+rm -rf "$EMU_RUNS"
 started=$SECONDS
 
 if ! tools/dev/mdfw.sh build > "$LOGS/build.out" 2>&1; then

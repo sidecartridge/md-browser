@@ -30,7 +30,7 @@ sys.path.insert(0, str(DEV))
 import md_settings  # noqa: E402
 
 FIRMWARE = ROOT / "build" / "md-browser.mdfw"
-RUNS = DEV / "logs" / "emu"
+RUNS = Path(os.environ.get("EMU_RUNS") or DEV / "logs" / "emu")
 TOS = ROOT / "emu" / "tos" / "tos104uk.img"
 HOST_SEEN_BY_DEVICE = "10.0.2.2"
 _count = itertools.count()
