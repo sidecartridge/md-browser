@@ -160,9 +160,10 @@ static int settingsLoadAllEntries(SettingsContext *ctx,
           storedMagic);
 
   // Now read each entry in a loop
-  // We'll simply read as many entries as we can, up to numEntries
+  // We'll simply read as many entries as we can, up to the whole sector: a
+  // newer Booster may keep more settings there than this app has defaults for
   uint16_t count = 0;
-  while (count < numEntries) {
+  while (count < maxEntries) {
     SettingsConfigEntry entry = {0};
     memcpy(&entry, currentAddress, sizeof(SettingsConfigEntry));
     currentAddress += sizeof(SettingsConfigEntry);
