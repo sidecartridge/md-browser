@@ -89,7 +89,7 @@ test('an upload started again elsewhere says so, and keeps the other one', async
   await upload([['FIVE.ST', 30 << 20]]);
   await page.until(`document.querySelector('.upload-modal progress')?.value > 0`);
   assert.equal((await (await fetch(`${dev.url}/upload_start.cgi?token=ELSE&folder=/UP&src=FIVE.ST`)).json()).status, 'started');
-  await page.until(`document.body.innerText.includes('FIVE.ST was not uploaded') && document.body.innerText.includes('it is still there') && !document.body.innerText.includes('Cannot write')`);
+  await page.until(`document.body.innerText.includes('FIVE.ST was not uploaded') && document.body.innerText.includes('it is still there') && document.body.innerText.includes('ended or started again')`);
   assert.ok(onCard().includes('FIVE.ST.uploading'));
   await fetch(`${dev.url}/upload_cancel.cgi?token=ELSE`);
   assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'TWO.ST']);

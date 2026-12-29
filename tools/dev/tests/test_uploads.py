@@ -89,6 +89,7 @@ class Uploads(FileCase):
         self.chunk("B1")
         self.ok(self.start("B2"))
         self.assertNotIn(b"chunk_ok", self.chunk("B1", 1, b"old" * 100))
+        self.assertIn(b"started again", self.chunk("B1", 2))  # with an answer, not a closed connection
         self.chunk("B2", 0, b"new")
         self.ok(self.dev.get("upload_end.cgi", token="B2", size=3))
         self.assertEqual(self.files(), {"A.BIN": b"new"})
@@ -131,7 +132,9 @@ class Uploads(FileCase):
     def test_names_too_long(self):
         # Cut short, both would be the same file
         for name in ("n" * 140 + "1.ST", "n" * 140 + "2.ST"):
-            self.assertTrue(self.start("T1", name)["error"])
+            self.assertIn("too long", self.start("T1", name)["error"])
+        self.ok(self.start("T1", "n" * 127))
+        self.ok(self.dev.get("upload_cancel.cgi", token="T1"))
         self.assertEqual(self.files(), {})
 
     def test_forgotten(self):

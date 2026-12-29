@@ -989,7 +989,7 @@ static const char *cgi_mkdir(int iIndex, int iNumParams, char *pcParam[],
       !url_decode(src, ds, MNGR_HTTPD_MAX_NAME_LEN) ||
       !normalize_and_validate_path(df, folder_abs, MNGR_HTTPD_MAX_FOLDER_LEN) ||
       !join_root_folder_name(folder_abs, ds, path, MNGR_HTTPD_MAX_PATH_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   r = f_mkdir(path);
@@ -1870,7 +1870,7 @@ static const char *cgi_mkst(int iIndex, int iNumParams, char *pcParam[],
     goto cleanup;
   }
   if (!url_decode(name, decoded_name, MNGR_HTTPD_MAX_NAME_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid file name encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   if (ext && *ext != '\0' && !url_decode(ext, decoded_ext, 16)) {
@@ -2184,9 +2184,7 @@ static const char *cgi_store_get(int iIndex, int iNumParams, char *pcParam[],
   const char *error = NULL;
 
   for (int i = 0; i < iNumParams && error == NULL; i++) {
-    // url_decode cuts what does not fit: a full buffer is refused
-    if (!url_decode(pcValue[i], value, sizeof(value)) ||
-        strlen(value) >= sizeof(value) - 1) {
+    if (!url_decode(pcValue[i], value, sizeof(value))) {
       error = "parameter too long";
     } else if (!strcmp(pcParam[i], "folder")) {
       if (!normalize_and_validate_path(value, folder, sizeof(folder))) {
@@ -2592,6 +2590,7 @@ cleanup:
 
 // Upload context for resumable uploads
 #define MAX_UPLOAD_CONTEXTS 4
+#define UPLOAD_ENDED "The upload was ended or started again"
 typedef struct {
   char token[MNGR_HTTPD_MAX_TOKEN_LEN];
   FIL file;
@@ -2815,7 +2814,7 @@ static const char *cgi_upload_start(int iIndex, int iNumParams, char *pcParam[],
                                    MNGR_HTTPD_MAX_FOLDER_LEN) ||
       !join_root_folder_name(folder_abs, decoded_src, decoded_path,
                              MNGR_HTTPD_MAX_PATH_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid path parameters\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   FILINFO there;
@@ -3164,7 +3163,7 @@ static const char *cgi_ren(int iIndex, int iNumParams, char *pcParam[],
       !normalize_and_validate_path(df, folder_abs, MNGR_HTTPD_MAX_FOLDER_LEN)) {
     DPRINTF("cgi_ren decode/validate failed: df='%s' ds='%s' dd='%s'\n", df, ds,
             dd);
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   DPRINTF("cgi_ren decoded: folder_abs='%s' src='%s' dst='%s'\n", folder_abs,
@@ -3503,7 +3502,7 @@ static const char *cgi_del(int iIndex, int iNumParams, char *pcParam[],
       !url_decode(src, ds, MNGR_HTTPD_MAX_NAME_LEN) ||
       !normalize_and_validate_path(df, folder_abs,
                                    MNGR_HTTPD_MAX_FOLDER_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   if (!join_root_folder_name(folder_abs, ds, path, MNGR_HTTPD_MAX_PATH_LEN)) {
@@ -3668,7 +3667,7 @@ static const char *cgi_attr(int iIndex, int iNumParams, char *pcParam[],
       !normalize_and_validate_path(df, folder_abs,
                                    MNGR_HTTPD_MAX_FOLDER_LEN) ||
       !join_root_folder_name(folder_abs, ds, path, MNGR_HTTPD_MAX_PATH_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   int hide = atoi(hidden_s);
@@ -3793,8 +3792,6 @@ err_t httpd_post_begin(void *connection, const char *uri,
   LWIP_UNUSED_ARG(http_request);
   LWIP_UNUSED_ARG(http_request_len);
   LWIP_UNUSED_ARG(content_len);
-  LWIP_UNUSED_ARG(response_uri);
-  LWIP_UNUSED_ARG(response_uri_len);
 #if HTTPD_TRACE_PER_REQUEST
   DPRINTF("POST request for URI: %s\n", uri);
 #endif
@@ -3835,6 +3832,9 @@ err_t httpd_post_begin(void *connection, const char *uri,
         *post_auto_wnd = 1;
         return ERR_OK;
       }
+      // Without a page to answer with, lwIP closes the connection in silence
+      strcpy(json_buff, "{\"error\":\"" UPLOAD_ENDED "\"}");
+      (void)snprintf(response_uri, response_uri_len, "%s", "/json.shtml");
     }
   }
   return ERR_VAL;
@@ -3877,7 +3877,7 @@ void httpd_post_finished(void *connection, char *response_uri,
   // respond with JSON status
   post_chunk_state_t *st = find_post_chunk_state(connection);
   if (!st) {
-    strcpy(json_buff, "{\"error\":\"The upload was ended or started again\"}");
+    strcpy(json_buff, "{\"error\":\"" UPLOAD_ENDED "\"}");
   } else if (st->had_error) {
     snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}",
              st->ctx->error);
