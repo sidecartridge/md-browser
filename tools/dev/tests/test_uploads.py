@@ -147,7 +147,12 @@ class Uploads(FileCase):
         # A piece that stops for a while, as Wi-Fi does, is not a lost one
         self.ok(self.start("W1"))
         slow = self.half_a_piece("W1")
-        time.sleep(4)
+        # EmuMD keeps to the clock only while its network is busy: with nothing
+        # else going on, the board's 20 seconds would pass in three
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            self.names()
+            time.sleep(0.2)
         slow.sendall(b"o" * 5192)
         self.assertIn(b"chunk_ok", slow.recv(4096))
         self.ok(self.dev.get("upload_end.cgi", token="W1", size=8192))
