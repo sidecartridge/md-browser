@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 #
-# check.sh: every check that needs no hardware, in about a minute.
+# check.sh: every check that needs no hardware, in about two minutes.
 #
 #   tools/dev/check.sh            build the firmware for EmuMD, then all the
-#                                 suites in tools/dev/tests at once, each on
-#                                 an emulated device of its own
+#                                 suites in tools/dev/tests, each on an
+#                                 emulated device of its own
 #   tools/dev/check.sh NAME...    only the suites whose names contain NAME
+#
+# JOBS suites run at once (default: 4): more overload the computer, and then
+# waits run out in the suites and in whatever else runs there.
 #
 # Exits 0 only when everything passed. Each suite's output is in
 # tools/dev/logs/check/, its cards, flash and pictures in runs/ there; the next
@@ -42,6 +45,7 @@ for file in tools/dev/tests/test_*; do
     *.mjs) run=(node --test --test-timeout=150000 "$file") ;;
     *) continue ;;
   esac
+  while (($(jobs -rp | wc -l) >= ${JOBS:-4})); do sleep 0.2; done
   "${run[@]}" > "$LOGS/$name.out" 2>&1 &
   pids+=($!); names+=("$name")
 done

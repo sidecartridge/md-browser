@@ -53,7 +53,9 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
   let next = 0;
   const waiting = new Map(), page = { errors: [], leaks: [], requests: [], failed: [] };
   const send = (method, params = {}) => new Promise((done, fail) => {
-    waiting.set(++next, { done, fail, method });
+    // An answer that never comes must say what was asked, not stop the suite in silence
+    const late = setTimeout(() => fail(new Error(`Chrome did not answer ${method} in 60 s: ${JSON.stringify(params).slice(0, 300)}`)), 60000).unref();
+    waiting.set(++next, { done: v => { clearTimeout(late); done(v); }, fail: e => { clearTimeout(late); fail(e); }, method });
     ws.send(JSON.stringify({ id: next, method, params }));
   });
 
