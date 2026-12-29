@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Store from '../../../rp/src/fs/store.js';
-import { button, dev, disksOf, fail, file, games, open, page, text } from '../game_case.mjs';
+import { button, dev, disksOf, fail, file, games, knobs, open, page, text } from '../game_case.mjs';
 
 test('shows what the storage has, and nothing empty', async () => {
   const game = games.find(g => g.disks === 3 && g.pic !== null && g.txt !== null && g.publisher);
@@ -22,7 +22,7 @@ test('shows what the storage has, and nothing empty', async () => {
   const n = games.indexOf(game), fact = name => page.eval(`[...document.querySelectorAll('.game-facts div')].find(d => d.innerText.startsWith('${name}'))?.innerText.split('\\n').at(-1)`);
   assert.deepEqual([await fact('Atari STE'), await fact('Atari ST\\n')], [n % 4 ? 'works' : 'does not work', n % 2 ? 'works, patched for the Multi-device' : 'works']);
   assert.equal(await page.eval(`[...document.querySelectorAll('.game-disk')].findIndex(d => d.innerText.includes('the game is on this disk'))`), n % 2);
-  assert.equal(await page.eval(`document.activeElement.innerText`), game.title);
+  await page.until(`document.activeElement.innerText === ${JSON.stringify(game.title)}`, 5000);
   const marked = games.find(g => g.title.includes('<b>'));
   await open(marked);
   assert.deepEqual([await text('.game h2'), await page.eval(`document.querySelectorAll('.game b').length`)], [marked.title, 0]);
@@ -40,6 +40,24 @@ test('says that the list has changed under an open page', async () => {
   await fail('');
   await button('Load it again');
   await page.until(`document.querySelectorAll('.game-disk').length === 2`);
+});
+
+test('an answer that comes takes back the failure of an earlier one', async () => {
+  const game = games.find(g => g.disks === 2), asked = () => page.requests.filter(url => url.endsWith('.SET')).length;
+  await knobs('latency=1000&fail=404&only=.SET');
+  await page.send('Page.navigate', { url: 'about:blank' });
+  page.requests.length = 0;
+  await page.goto(`${dev.url}/browser_home.shtml#game=${Store.hex(game.id)}`);
+  while (!asked()) await new Promise(done => setTimeout(done, 50));
+  await new Promise(done => setTimeout(done, 300));  // the server has it
+  await fail('');
+  await page.eval(`location.hash = 'A'`);
+  await page.until(`!document.querySelector('.game')`);
+  await page.eval(`location.hash = 'game=${Store.hex(game.id)}'`);
+  await page.until(`document.querySelectorAll('.game-disk').length === 2`);
+  await new Promise(done => setTimeout(done, 1000));
+  assert.equal(await page.eval(`document.querySelector('.game-disks [role=alert]').getClientRects().length`), 0);
+  await knobs('latency=0');
 });
 
 test('Back returns to the same place in the list', async () => {

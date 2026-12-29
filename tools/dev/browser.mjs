@@ -156,6 +156,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
       const gone = new Promise(done => proc.on('exit', done));
       proc.kill();
       await Promise.race([gone, sleep(3000).then(() => proc.kill('SIGKILL'))]);
+      proc.stderr.destroy();  // Chrome's helpers can keep it open, and node would wait for them
       rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
     },
   });

@@ -1,5 +1,7 @@
 """Uploads that go wrong: the file that was there stays, and nothing of the new
 one does."""
+import contextlib
+import socket
 import sys
 import time
 import unittest
@@ -64,6 +66,14 @@ class Uploads(FileCase):
         self.assertTrue(self.dev.get("upload_end.cgi", token="L1")["error"])
         self.assertEqual(self.files(), {"A.BIN": b"mine"})
 
+    def test_what_a_power_cut_left_is_kept(self):
+        for name, data in (("A.BIN.old", b"older"), ("A.BIN", b"mine"), ("A.BIN.uploading", b"cut")):
+            (self.path / name).write_bytes(data)
+        self.ok(self.start("O1"))
+        self.chunk("O1")
+        self.assertIn(".old", self.dev.get("upload_end.cgi", token="O1")["error"])
+        self.assertEqual(self.files(), {"A.BIN.old": b"older", "A.BIN": b"mine"})
+
     def test_names_that_are_taken(self):
         (self.path / "DIR").mkdir()
         self.assertIn("folder", self.start("N1", "DIR")["error"])
@@ -82,6 +92,47 @@ class Uploads(FileCase):
         self.chunk("B2", 0, b"new")
         self.ok(self.dev.get("upload_end.cgi", token="B2", size=3))
         self.assertEqual(self.files(), {"A.BIN": b"new"})
+
+        # The name in another case is the same file on the card
+        self.ok(self.start("B3", "a.bin"))
+        self.assertTrue(self.start("B4", "A.BIN").get("status"))
+        self.assertTrue(self.dev.get("upload_end.cgi", token="B3")["error"])
+        self.ok(self.dev.get("upload_cancel.cgi", token="B4"))
+
+    def half_a_piece(self, token):
+        lost = socket.create_connection(("127.0.0.1", self.dev.port), timeout=10)
+        self.addCleanup(lost.close)
+        lost.sendall(f"POST /upload_chunk.cgi?token={token}&chunk=0 HTTP/1.1\r\nHost: x\r\nContent-Length: 8192\r\n\r\n".encode()
+                     + b"o" * 3000)
+        time.sleep(0.2)
+        return lost
+
+    def test_piece_still_arriving(self):
+        # Its upload is cancelled, and another file takes the place
+        self.ok(self.start("H1", "OLD.BIN"))
+        late = self.half_a_piece("H1")
+        self.ok(self.dev.get("upload_cancel.cgi", token="H1"))
+        self.ok(self.start("H2"))
+        late.sendall(b"o" * 5192)
+        with contextlib.suppress(OSError):
+            self.assertNotIn(b"chunk_ok", late.recv(4096))
+        self.chunk("H2", 0, b"new")
+        self.ok(self.dev.get("upload_end.cgi", token="H2", size=3))
+        self.assertEqual(self.files(), {"A.BIN": b"new"})
+
+    def test_lost_connections(self):
+        # As many as there are places, each silent half way through a piece
+        self.ok(self.start("X1"))
+        for _ in range(4):
+            self.half_a_piece("X1")
+        self.assertIn(b"chunk_ok", self.chunk("X1", 0, b"new"))
+        self.ok(self.dev.get("upload_end.cgi", token="X1", size=3000))
+
+    def test_names_too_long(self):
+        # Cut short, both would be the same file
+        for name in ("n" * 140 + "1.ST", "n" * 140 + "2.ST"):
+            self.assertTrue(self.start("T1", name)["error"])
+        self.assertEqual(self.files(), {})
 
     def test_forgotten(self):
         # Four places, each kept by a page that was closed

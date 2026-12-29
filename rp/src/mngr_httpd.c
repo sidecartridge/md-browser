@@ -342,7 +342,8 @@ static bool url_decode(const char *in, char *out, size_t outLen) {
 
   DPRINTF("Decoding '%s'. Length=%lu\n", in, (unsigned long)outLen);
   size_t o = 0;
-  for (size_t i = 0; in[i] && o < outLen - 1; ++i) {
+  size_t i = 0;
+  for (; in[i] && o < outLen - 1; ++i) {
     if (in[i] == '%' && in[i + 1] && in[i + 2] &&
         isxdigit((unsigned char)in[i + 1]) &&
         isxdigit((unsigned char)in[i + 2])) {
@@ -361,7 +362,7 @@ static bool url_decode(const char *in, char *out, size_t outLen) {
   }
   out[o] = '\0';
   DPRINTF("Decoded to '%s'. Size: %lu\n", out, (unsigned long)(o + 1));
-  return true;
+  return in[i] == '\0';  // a name cut short is another file's
 }
 
 static bool json_appendf(char *buf, size_t buf_size, size_t *buf_len,
@@ -2101,9 +2102,7 @@ const char *cgi_download(int iIndex, int iNumParams, char *pcParam[],
       }
       has_folder = true;
     } else if (strcmp(pcParam[i], "url") == 0) {
-      // url_decode cuts what does not fit, and half an address is another one
-      if (!url_decode(pcValue[i], decoded_url, DOWNLOAD_URL_SIZE) ||
-          strlen(decoded_url) >= DOWNLOAD_URL_SIZE - 1) {
+      if (!url_decode(pcValue[i], decoded_url, DOWNLOAD_URL_SIZE)) {
         DPRINTF("Invalid URL parameter: %s\n", pcValue[i]);
         strcpy(json_buff, "{\"error\":\"invalid url\"}");
         free(decoded_url);
@@ -2659,8 +2658,19 @@ static void free_post_chunk_state(post_chunk_state_t *st) {
   st->had_error = false;
 }
 
+// Forget the chunk an upload was receiving: what still arrives is refused.
+static void free_chunk_of_upload(const upload_ctx_t *ctx) {
+  for (int i = 0; i < MAX_UPLOAD_CONTEXTS; i++) {
+    if (post_chunk_states[i].in_use && post_chunk_states[i].ctx == ctx) {
+      free_post_chunk_state(&post_chunk_states[i]);
+    }
+  }
+}
+
 static post_chunk_state_t *alloc_post_chunk_state(void *connection,
                                                   upload_ctx_t *ctx) {
+  // One chunk at a time: a connection that was reset never says that it ended
+  free_chunk_of_upload(ctx);
   post_chunk_state_t *existing = find_post_chunk_state(connection);
   if (existing) {
     existing->ctx = ctx;
@@ -2731,12 +2741,7 @@ static void free_download_ctx(download_ctx_t *ctx) {
 static const char *end_upload(upload_ctx_t *ctx, bool complete) {
   const char *error = NULL;
   // A chunk may still be arriving: it must not reach the next upload's file
-  for (int i = 0; i < MAX_UPLOAD_CONTEXTS; i++) {
-    if (post_chunk_states[i].in_use && post_chunk_states[i].ctx == ctx) {
-      post_chunk_states[i].ctx = NULL;
-      post_chunk_states[i].had_error = true;
-    }
-  }
+  free_chunk_of_upload(ctx);
   if (ctx->file_open) {
     FRESULT res = f_close(&ctx->file);
     if (complete && (res != FR_OK || ctx->failed)) {
@@ -3863,7 +3868,9 @@ void httpd_post_finished(void *connection, char *response_uri,
 #endif
   // respond with JSON status
   post_chunk_state_t *st = find_post_chunk_state(connection);
-  if (st && st->had_error) {
+  if (!st) {
+    strcpy(json_buff, "{\"error\":\"this upload was ended\"}");
+  } else if (st->had_error) {
     strcpy(json_buff, "{\"error\":\"write failed\"}");
   } else {
     strcpy(json_buff, "{\"status\":\"chunk_ok\"}");

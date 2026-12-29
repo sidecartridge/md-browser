@@ -150,7 +150,8 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
 
         def do_GET(self):
             started = time.monotonic()
-            url = urllib.parse.urlsplit(self.path)
+            # "//host/path" is a path here: a client that keeps it has not understood it
+            url = urllib.parse.urlsplit("/_double" + self.path if self.path.startswith("//") else self.path)
             path = urllib.parse.unquote(url.path).lstrip("/").replace("\0", "")
             if path == "_knobs":
                 query = urllib.parse.parse_qs(url.query, keep_blank_values=True)

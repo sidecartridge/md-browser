@@ -74,6 +74,7 @@ test('every field is what make_content.py wrote', async () => {
 
 test('a storage that stops answering is not waited for', async () => {
   const usual = { ...Store.limits };
+  assert.ok(usual.file <= 30000 && usual.fresh <= 3000);
   Object.assign(Store.limits, { file: 200, fresh: 50 });
   serve(dir, (path, b) => path.endsWith('NEW.IDX') ? 'silent' : b);
   const { games, fresh } = await Store.load(BASE);

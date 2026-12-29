@@ -15,12 +15,12 @@ const freePort = () => new Promise(done => {
 
 // A child that outlives its suite would keep node waiting for it.
 async function end(proc, signal) {
-  if (proc.exitCode !== null || proc.signalCode !== null) return;
   const gone = new Promise(done => proc.once('exit', done));
   proc.kill(signal);
   const late = setTimeout(() => { console.log(`# ${proc.spawnargs[1]} had to be killed`); proc.kill('SIGKILL'); }, 5000);
-  await gone;
+  if (proc.exitCode === null && proc.signalCode === null) await gone;
   clearTimeout(late);
+  proc.stdout.destroy();  // it can stay open after the child has gone
 }
 
 export async function startDevice(settings = {}) {

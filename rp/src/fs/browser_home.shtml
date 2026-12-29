@@ -136,7 +136,6 @@
             this.query = '';
             this.shown = all.filter(g => g.set === game.set && g !== game).map(g => ({ game: g }));
             this.found = this.shown.length;
-            if (this.opened[0] !== game) this.$nextTick(() => document.querySelector('.game h2')?.focus());
             this.openGame(game);
             return;
           }
@@ -202,7 +201,9 @@
             const disks = await Store.read(STORE + Store.setPath(game),
               b => Store.parseSet(b, game.set, game.disks, game.setCrc));
             // Leaving a game and coming back asks twice: the first answer counts
-            if (still() && !this.disks.length) this.disks = disks.map(d => ({ ...d, name: Store.cardName(d.label), state: '', percent: 0, error: '' }));
+            if (!still()) return;
+            this.disksFailed = '';
+            if (!this.disks.length) this.disks = disks.map(d => ({ ...d, name: Store.cardName(d.label), state: '', percent: 0, error: '' }));
           } catch (error) {
             if (still() && !this.disks.length) this.disksFailed = error.kind || 'damaged';
           }
@@ -452,7 +453,8 @@
         </a>
         <template x-for="game in opened" :key="game.id">
           <article class="game">
-            <h2 x-text="game.title" tabindex="-1"></h2>
+            <h2 x-text="game.title" tabindex="-1"
+              x-init="requestAnimationFrame(() => $el.focus({ preventScroll: true }))"></h2>
             <p class="games-note" x-show="about(game)" x-text="about(game)"></p>
             <div class="game-screens" x-show="screens(game).length">
               <template x-for="screen in screens(game)" :key="screen.path">

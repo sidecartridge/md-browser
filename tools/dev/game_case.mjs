@@ -27,7 +27,8 @@ export const disksOf = game => Store.parseSet(file(Store.setPath(game)), game.se
 export const text = selector => page.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText`);
 export const states = () => page.eval(`[...document.querySelectorAll('.game-disk-state')].map(e => e.innerText)`);
 export const until = (state, count = 1) => page.until(`document.querySelectorAll('.game-disk-state.is-${state}').length === ${count}`, 60000);
-export const button = label => page.eval(`(() => { for (const b of document.querySelectorAll('button')) b.classList.toggle('wanted', b.innerText.trim() === ${JSON.stringify(label)}); })()`)
+export const button = label => page.until(`(() => { for (const b of document.querySelectorAll('button')) b.classList.toggle('wanted', b.innerText.trim() === ${JSON.stringify(label)});
+  return !!document.querySelector('.wanted'); })()`)
   .then(() => page.click('.wanted'));
 export const knobs = how => fetch(`${store.url}/_knobs?${how}`);
 export const fail = how => knobs(`fail=${how}`);

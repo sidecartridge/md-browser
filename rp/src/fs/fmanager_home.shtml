@@ -44,6 +44,7 @@
         detailFile: {},
         // Upload in progress flag
         uploading: false,
+        uploadingToken: null,
         uploads: [],
         uploadUrlDialogVisible: false,
         uploadUrlValue: '',
@@ -311,8 +312,7 @@
           document.addEventListener('paste', (e) => this.handleGlobalPaste(e));
           // A closed page leaves no half file behind
           window.addEventListener('pagehide', () => {
-            const entry = this.uploads.find(u => u.token);
-            if (entry) fetch(`/upload_cancel.cgi?token=${encodeURIComponent(entry.token)}`, { keepalive: true });
+            if (this.uploadingToken) fetch(`/upload_cancel.cgi?token=${encodeURIComponent(this.uploadingToken)}`, { keepalive: true });
           });
         },
         handleGlobalPaste(e) {
@@ -420,7 +420,7 @@
         uploadFiles(event) {
           const files = event.target.files;
           if (!files || files.length === 0) return;
-          this.uploads = Array.from(files).map(f => ({ file: f, name: f.name, progress: 0, token: null }));
+          this.uploads = Array.from(files).map(f => ({ file: f, name: f.name, progress: 0 }));
           this.uploading = true;
           this._uploadNext(0);
         },
@@ -444,7 +444,7 @@
             return result;
           };
           try {
-            entry.token = token;
+            this.uploadingToken = token;
             const { chunkSize = 512, method = 'GET' } = await call('start',
               `&folder=${encodeURIComponent(this.folder)}&src=${encodeURIComponent(file.name)}`);
             const totalChunks = Math.ceil(file.size / chunkSize);
@@ -468,13 +468,13 @@
               this.showBanner(`Upload ${step} failed: ${e.message}`, 'error');
               this.uploading = false;
             }
-            entry.token = null;
             // Nothing of this file stays on the card, and one that had its name is as it was
             await fetch(`/upload_cancel.cgi?token=${encodeURIComponent(token)}`).catch(() => {});
+            if (this.uploadingToken === token) this.uploadingToken = null;
             this.load(0);
             return;
           }
-          entry.token = null;
+          if (this.uploadingToken === token) this.uploadingToken = null;
           entry.progress = 100;
           if (this.uploads === uploads) this._uploadNext(index + 1);
           else this.load(0);
@@ -1995,7 +1995,7 @@
   </script>
 </head>
 
-<body class="fmanager-page" x-data="fileManager()" x-init="init()">
+<body class="fmanager-page" x-data="fileManager()">
   <!-- Upload progress modal -->
   <div x-show="uploading" class="upload-modal" x-cloak>
     <div class="upload-modal-content">
