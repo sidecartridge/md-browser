@@ -15,9 +15,9 @@ set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 
-case "${1:-}" in
-  release) export DEBUG_MODE=0 ;;
-  debug) export DEBUG_MODE=1 ;;
+case "${1:-},${2:-}" in
+  release,|release,--build-only) export DEBUG_MODE=0 ;;
+  debug,|debug,--build-only) export DEBUG_MODE=1 ;;
   *) sed -n '2,/^set/p' "${BASH_SOURCE[0]}" | sed -n 's/^# \{0,1\}//p'; exit 2 ;;
 esac
 OUT="$HERE/builds/$1"

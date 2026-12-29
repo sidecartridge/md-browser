@@ -24,6 +24,17 @@ SECRETS = [re.compile(p) for p in (
 class Console:
     def __init__(self):
         self.secrets = set()
+        self.rest = None
+
+    def lines(self, data):
+        """The whole lines so far. What comes before the first line end is left out: half a line may
+        be a password without its name."""
+        if self.rest is None:
+            if b"\n" not in data:
+                return []
+            data, self.rest = data.split(b"\n", 1)[1], b""
+        *lines, self.rest = (self.rest + data).split(b"\n")
+        return [self.clean(line.decode("latin1").rstrip()) for line in lines]
 
     def clean(self, line):
         for pattern in SECRETS:
@@ -52,13 +63,12 @@ def main():
     ports = [args.port] if args.port else glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*")
     if len(ports) != 1:
         sys.exit("choose one with --port: " + " ".join(ports) if ports else "no serial port found: is the probe connected?")
-    end, console, rest, fd = time.time() + args.seconds, Console(), b"", open_port(ports[0])
+    end, console, fd = time.time() + args.seconds, Console(), open_port(ports[0])
     while time.time() < end:
         if not select.select([fd], [], [], 0.3)[0]:
             continue
-        *lines, rest = (rest + os.read(fd, 4096)).split(b"\n")
-        for line in lines:
-            print(f"{time.time():.2f} {console.clean(line.decode('latin1').rstrip())}", flush=True)
+        for line in console.lines(os.read(fd, 4096)):
+            print(f"{time.time():.2f} {line}", flush=True)
 
 
 if __name__ == "__main__":

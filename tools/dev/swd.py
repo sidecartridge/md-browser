@@ -137,6 +137,8 @@ def segments(elf: str) -> list[tuple[int, bytes]]:
     found = []
     for n in range(count):
         kind, offset, _, at, length = struct.unpack_from("<5I", data, table + n * size)
+        if kind == 1 and offset + length > len(data):
+            raise SwdError(f"{elf} is cut short")
         if kind == 1 and length:
             found.append((at, data[offset:offset + length]))
     return found

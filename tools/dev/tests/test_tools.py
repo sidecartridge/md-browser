@@ -1,5 +1,6 @@
 """The bench's own tools: the made-up storage and the stand-in server."""
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -8,7 +9,8 @@ import urllib.request
 import zlib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+DEV = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(DEV))
 import console  # noqa: E402
 import content_server  # noqa: E402
 import make_content  # noqa: E402
@@ -29,6 +31,11 @@ class Board(unittest.TestCase):
             shown = console.Console().clean(line)
             self.assertFalse("w0rd" in shown or "house" in shown, shown)
         self.assertEqual(console.Console().clean("The password is: <null>"), "The password is: <null>")
+        # A capture that starts in the middle of a line has lost what its value is
+        c = console.Console()
+        self.assertEqual(c.lines(b"SWORD (STR): pa ss,w"), [])
+        self.assertEqual(c.lines(b"0rd\r\nmain\r\nWIFI_SSID (STR): My, ho"), ["main"])
+        self.assertEqual(c.lines(b"use\r\n"), ["WIFI_SSID (STR): <hidden>"])
 
     def test_only_the_apps_flash_is_written(self):
         def elf(*segments):
@@ -42,6 +49,13 @@ class Board(unittest.TestCase):
                 f.write(elf(*segments))
                 f.flush()
                 self.assertEqual(len(swd.outside_app(f.name)), outside, segments)
+            f.truncate(200)
+            with self.assertRaises(swd.SwdError):
+                swd.outside_app(f.name)
+
+    def test_flash_refuses_what_it_does_not_know(self):
+        for args in ([], ["debg"], ["debug", "--buildonly"]):
+            self.assertEqual(subprocess.run([str(DEV / "flash.sh"), *args], capture_output=True).returncode, 2, args)
 
 
 class Content(unittest.TestCase):
