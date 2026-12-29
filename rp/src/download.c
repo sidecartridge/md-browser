@@ -306,28 +306,22 @@ static err_t httpClientReceiveFileFn(__unused void *arg,
     return abortTransfer(conn, ptr);
   }
 
-  // Allocate buffer to hold pbuf content
-  char *buffc = malloc(ptr->tot_len);
-  if (buffc == NULL) {
-    DPRINTF("Error allocating memory\n");
-    return abortTransfer(conn, ptr);
+  // Straight from the network's buffers. After a lost packet all that waited
+  // for it comes at once, up to a whole window: there is no memory for a copy
+  FRESULT res = FR_OK;
+  UINT bytesWritten = 0;
+  for (struct pbuf *part = ptr; part != NULL && res == FR_OK;
+       part = part->next) {
+    UINT written = 0;
+    res = f_write(&file, part->payload, part->len, &written);
+    bytesWritten += written;
+    if (hasExpected) {
+      receivedCrc = (uint32_t)mz_crc32(
+          receivedCrc, (const unsigned char *)part->payload, part->len);
+    }
+    if (written != part->len) break;
   }
-
-  // Use pbuf_copy_partial to copy the pbuf content to the buffer
-  pbuf_copy_partial(ptr, buffc, ptr->tot_len, 0);
-
-  // Write the buffer to the file. File descriptor is 'file'
-  FRESULT res;
-  UINT bytesWritten;
-  res = f_write(&file, buffc, ptr->tot_len, &bytesWritten);
   receivedBytes += ptr->tot_len;
-  if (hasExpected) {
-    receivedCrc = (uint32_t)mz_crc32(
-        receivedCrc, (const unsigned char *)buffc, ptr->tot_len);
-  }
-
-  // Free the allocated memory
-  free(buffc);
 
   // Check for file write errors
   if (res != FR_OK || bytesWritten != ptr->tot_len) {

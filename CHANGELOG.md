@@ -27,6 +27,7 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 - The pages open faster: the browser waited about two seconds for files it already had.
 - A pause of more than two seconds in the Wi-Fi no longer ends an upload: the Multi-device now waits up to 20 seconds.
 - File names that are too long are refused, instead of being cut to a name that another file may have.
+- A download no longer stops half way for lack of memory when the Wi-Fi loses a packet.
 - A failed download says why.
 - Every disk of the Floppy DB is checked after it arrives, and is only saved if it is right.
 - HTTPS downloads work with more sites, GitHub's release files among them.
