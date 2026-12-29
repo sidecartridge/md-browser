@@ -9,8 +9,39 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import console  # noqa: E402
 import content_server  # noqa: E402
 import make_content  # noqa: E402
+import swd  # noqa: E402
+
+
+class Board(unittest.TestCase):
+    def test_the_console_hides_the_network_and_its_password(self):
+        lines = ["WIFI_PASSWORD (STR): pa ss,w0rd", "WIFI_SSID (STR): My, house", "The password is: pa ss,w0rd",
+                 "Connecting to SSID=My, house, password=pa ss,w0rd, auth=00400004. ASYNC", "again pa ss,w0rd in My, house"]
+        c = console.Console()
+        text = "\n".join(c.clean(line) for line in lines)
+        self.assertNotIn("w0rd", text)
+        self.assertNotIn("house", text)
+        self.assertIn("auth=00400004", text)
+        # The first line that a capture sees may be any of them
+        for line in lines[:4]:
+            shown = console.Console().clean(line)
+            self.assertFalse("w0rd" in shown or "house" in shown, shown)
+        self.assertEqual(console.Console().clean("The password is: <null>"), "The password is: <null>")
+
+    def test_only_the_apps_flash_is_written(self):
+        def elf(*segments):
+            head = b"\x7fELF\x01\x01\x01" + bytes(9) + struct.pack("<2H5I6H", 2, 40, 1, 0, 52, 0, 0, 52, 32, len(segments), 0, 0, 0)
+            return head + b"".join(struct.pack("<8I", 1, 0, 0x20000000, at, size, size, 5, 4096) for at, size in segments)
+        with tempfile.NamedTemporaryFile() as f:
+            for segments, outside in ((((0x10000000, 0xDAE38), (0x20040000, 0)), 0), (((0x10000000, 256), (0x10120000, 256)), 1),
+                                      (((0x1011FF00, 512),), 1), (((0x101FF000, 4096),), 1)):
+                f.seek(0)
+                f.truncate()
+                f.write(elf(*segments))
+                f.flush()
+                self.assertEqual(len(swd.outside_app(f.name)), outside, segments)
 
 
 class Content(unittest.TestCase):

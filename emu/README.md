@@ -42,3 +42,5 @@ Python 3.8 or later, and the page tests Node 22 and Chrome.
 | HTTPS uses the SDK's `altcp_tls_mbedtls.c` with the SDK's mbedTLS | lwIP's own copy does not have the SDK's changes, which the device build uses. |
 
 Speed, free memory, radio, USB and the bus timing are only true on the device.
+`tools/dev/flash.sh debug` builds, flashes and starts a board through the Debug Probe, `tools/dev/console.py`
+shows its debug console, and `tools/dev/swd.py` restarts it or reads its memory.
