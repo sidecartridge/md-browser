@@ -2600,7 +2600,7 @@ typedef struct {
   uint32_t last_used_ms;
   bool in_use;
   bool file_open;
-  bool failed;  // a chunk was not written: the file can't be complete
+  const char *error;  // why the file can't be complete, or NULL
 } upload_ctx_t;
 static upload_ctx_t upload_contexts[MAX_UPLOAD_CONTEXTS] = {0};
 // Per-connection state for POST-based chunk upload
@@ -2629,7 +2629,7 @@ static upload_ctx_t *alloc_upload_ctx(const char *token) {
     if (!upload_contexts[i].in_use) {
       upload_contexts[i].in_use = true;
       upload_contexts[i].file_open = false;
-      upload_contexts[i].failed = false;
+      upload_contexts[i].error = NULL;
       upload_contexts[i].last_used_ms = to_ms_since_boot(get_absolute_time());
       strncpy(upload_contexts[i].token, token,
               sizeof(upload_contexts[i].token) - 1);
@@ -2736,6 +2736,12 @@ static void free_download_ctx(download_ctx_t *ctx) {
   ctx->token[0] = '\0';
 }
 
+static const char *upload_write_error(FRESULT res) {
+  // A full card is a write that ends early, not an error of FatFs
+  return res == FR_OK ? "The microSD card is full"
+                      : "Cannot write to the microSD card";
+}
+
 // End an upload and free its context. A complete one gets its final name; of
 // any other nothing stays on the card. Returns what went wrong, or NULL.
 static const char *end_upload(upload_ctx_t *ctx, bool complete) {
@@ -2744,8 +2750,9 @@ static const char *end_upload(upload_ctx_t *ctx, bool complete) {
   free_chunk_of_upload(ctx);
   if (ctx->file_open) {
     FRESULT res = f_close(&ctx->file);
-    if (complete && (res != FR_OK || ctx->failed)) {
-      error = "The file could not be written to the microSD card";
+    if (complete) {
+      error = ctx->error ? ctx->error
+              : res != FR_OK ? upload_write_error(res) : NULL;
     }
     if (!complete || error ||
         !download_moveIntoPlace(ctx->temp_path, ctx->path, true, &error)) {
@@ -2923,8 +2930,8 @@ static const char *cgi_upload_chunk(int iIndex, int iNumParams, char *pcParam[],
     FRESULT res = f_write(&ctx->file, buffer, decodedLen, &written);
     free(buffer);
     if (res != FR_OK || written != decodedLen) {
-      ctx->failed = true;
-      strcpy(json_buff, "{\"error\":\"write failed\"}");
+      ctx->error = upload_write_error(res);
+      snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}", ctx->error);
       return "/json.shtml";
     }
   } else {
@@ -2947,8 +2954,9 @@ static const char *cgi_upload_end(int iIndex, int iNumParams, char *pcParam[],
     strcpy(json_buff, "{\"error\":\"invalid token\"}");
     return "/json.shtml";
   }
-  if (size && strtoull(size, NULL, 10) != f_size(&ctx->file)) {
-    ctx->failed = true;
+  if (!ctx->error && size &&
+      strtoull(size, NULL, 10) != f_size(&ctx->file)) {
+    ctx->error = "Not all of the file arrived";
   }
   const char *error = end_upload(ctx, true);
   if (error) {
@@ -3845,7 +3853,7 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
       FRESULT fr = upload_write(&st->ctx->file, q->payload, q->len, &written);
       if (fr != FR_OK || written != q->len) {
         st->had_error = true;
-        st->ctx->failed = true;
+        st->ctx->error = upload_write_error(fr);
         DPRINTF("POST receive: write failed fr=%d written=%u len=%u\n", fr,
                 (unsigned)written, (unsigned)q->len);
         pbuf_free(p);
@@ -3869,9 +3877,10 @@ void httpd_post_finished(void *connection, char *response_uri,
   // respond with JSON status
   post_chunk_state_t *st = find_post_chunk_state(connection);
   if (!st) {
-    strcpy(json_buff, "{\"error\":\"this upload was ended\"}");
+    strcpy(json_buff, "{\"error\":\"The upload was ended or started again\"}");
   } else if (st->had_error) {
-    strcpy(json_buff, "{\"error\":\"write failed\"}");
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}",
+             st->ctx->error);
   } else {
     strcpy(json_buff, "{\"status\":\"chunk_ok\"}");
   }

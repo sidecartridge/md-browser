@@ -46,15 +46,15 @@ class Uploads(FileCase):
     def test_card_full(self):
         (self.path / "A.BIN").write_bytes(b"mine")
         self.ok(self.start("F1"))
-        self.assertIn(b"error", self.chunk("F1", (3 << 20) // CHUNK))
-        self.assertIn("written", self.dev.get("upload_end.cgi", token="F1")["error"])
+        self.assertIn(b"microSD", self.chunk("F1", (3 << 20) // CHUNK))
+        self.assertIn("microSD", self.dev.get("upload_end.cgi", token="F1", size=9)["error"])
         self.assertEqual(self.files(), {"A.BIN": b"mine"})
 
     def test_not_all_arrived(self):
         (self.path / "A.BIN").write_bytes(b"mine")
         self.ok(self.start("S1"))
         self.chunk("S1")
-        self.assertTrue(self.dev.get("upload_end.cgi", token="S1", size=CHUNK + 1)["error"])
+        self.assertIn("arrived", self.dev.get("upload_end.cgi", token="S1", size=CHUNK + 1)["error"])
         self.assertEqual(self.files(), {"A.BIN": b"mine"})
 
     def test_new_file_lost_at_the_end(self):

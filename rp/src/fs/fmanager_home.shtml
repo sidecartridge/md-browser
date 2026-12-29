@@ -434,7 +434,7 @@
           const entry = uploads[index];
           const file = entry.file;
           const token = Math.random().toString(36).substr(2, 9);
-          let step = 'start';
+          let started = false;
           // The next step, unless the user has cancelled
           const call = async (what, args = '', options) => {
             if (this.uploads !== uploads) throw new Error('cancelled');
@@ -447,9 +447,9 @@
             this.uploadingToken = token;
             const { chunkSize = 512, method = 'GET' } = await call('start',
               `&folder=${encodeURIComponent(this.folder)}&src=${encodeURIComponent(file.name)}`);
+            started = true;
             const totalChunks = Math.ceil(file.size / chunkSize);
             for (let i = 0; i < totalChunks; i++) {
-              step = `chunk ${i + 1}`;
               const blob = file.slice(i * chunkSize, (i + 1) * chunkSize);
               if (method === 'POST') {
                 await call('chunk', `&chunk=${i}`, { method: 'POST', body: blob });
@@ -461,11 +461,11 @@
               }
               entry.progress = ((i + 1) / totalChunks) * 100;
             }
-            step = 'end';
             await call('end', `&size=${file.size}`);
           } catch (e) {
             if (this.uploads === uploads) {
-              this.showBanner(`Upload ${step} failed: ${e.message}`, 'error');
+              const kept = started ? ' If the card had a file with that name, it is still there.' : '';
+              this.showBanner(`${file.name} was not uploaded: ${e.message}.${kept}`, 'error');
               this.uploading = false;
             }
             // Nothing of this file stays on the card, and one that had its name is as it was
