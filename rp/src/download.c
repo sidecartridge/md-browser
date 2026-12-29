@@ -25,15 +25,14 @@ static download_status_t downloadStatus = DOWNLOAD_STATUS_IDLE;
 static HTTPC_REQUEST_T request = {0};
 static download_url_components_t components;
 static download_file_t fileUrl;
-static char url[DOWNLOAD_BUFFLINE_SIZE] = {0};
+static char url[DOWNLOAD_URL_SIZE] = {0};
 static char dst_folder[DOWNLOAD_BUFFLINE_SIZE] = {0};
 static char filepath[DOWNLOAD_BUFFLINE_SIZE] = {0};
 static int lastHttpStatus = 0;       // Last HTTP status seen (0 = none yet)
 static bool httpStatusFailed = false;  // Failure caused by a non-2xx status
 static const char *downloadErrorOverride = NULL;  // Specific error message
 static int redirectHops = 0;          // Redirects followed for this download
-static bool redirectPending = false;  // A Location target awaits re-issue
-static char redirectUrl[DOWNLOAD_BUFFLINE_SIZE] = {0};
+static bool redirectPending = false;  // url is a Location target to request
 static char dispositionName[DOWNLOAD_FILENAME_SIZE] = {0};
 static download_expected_t expected = {0};
 static bool hasExpected = false;
@@ -177,31 +176,27 @@ static bool parseDispositionFilename(const char *value, char *out,
   return false;
 }
 
-// Resolve a Location value against the request that produced it: absolute
-// URLs pass through; host-relative ("/path") and path-relative targets are
-// rebuilt from the current protocol/host/URI.
-static void resolveRedirectUrl(const char *location, char *out,
-                               size_t outLen) {
-  // Host part with the explicit port re-appended when one was given
-  char hostPort[DOWNLOAD_HOSTNAME_SIZE + 8];
-  if (components.port != 0) {
-    snprintf(hostPort, sizeof(hostPort), "%s:%u", components.host,
-             components.port);
-  } else {
-    snprintf(hostPort, sizeof(hostPort), "%s", components.host);
+// Replace the address with a Location value, resolved against the request that
+// produced it: a full address as it is, "/path" on the same host, and "path"
+// beside the current file. False when it does not fit: half an address is
+// another one.
+static bool followLocation(const char *location) {
+  size_t keep = 0;
+  if (strstr(location, "://") == NULL) {
+    keep = components.uri - url;
+    if (location[0] != '/') {
+      size_t path = strcspn(components.uri, "?#");
+      while (path > 0 && components.uri[path - 1] != '/') {
+        path--;
+      }
+      keep += path;
+    }
   }
-
-  if (strstr(location, "://") != NULL) {
-    snprintf(out, outLen, "%s", location);
-  } else if (location[0] == '/') {
-    snprintf(out, outLen, "%s://%s%s", components.protocol, hostPort,
-             location);
-  } else {
-    const char *lastSlash = strrchr(components.uri, '/');
-    int baseLen = lastSlash ? (int)(lastSlash - components.uri) + 1 : 0;
-    snprintf(out, outLen, "%s://%s%.*s%s", components.protocol, hostPort,
-             baseLen, components.uri, location);
+  if (keep + strlen(location) >= sizeof(url)) {
+    return false;
   }
+  strcpy(url + keep, location);
+  return true;
 }
 
 // Parses a URL into its components and extracts the file name.
@@ -214,10 +209,6 @@ static int parseUrl(const char *url, download_url_components_t *components,
   // Initialize the output structures.
   memset(components, 0, sizeof(download_url_components_t));
   memset(file, 0, sizeof(download_file_t));
-
-  // Copy the full URL into file->url (ensure it fits)
-  strncpy(file->url, url, sizeof(file->url) - 1);
-  file->url[sizeof(file->url) - 1] = '\0';
 
   // Find the protocol separator "://"
   const char *protocolEnd = strstr(url, "://");
@@ -246,13 +237,13 @@ static int parseUrl(const char *url, download_url_components_t *components,
     strncpy(components->host, hostStart, hostLen);
     components->host[hostLen] = '\0';
 
-    // Copy the URI (including the leading '/')
-    strncpy(components->uri, uriStart, sizeof(components->uri) - 1);
-    components->uri[sizeof(components->uri) - 1] = '\0';
+    // The URI, including the leading '/'
+    components->uri = uriStart;
   } else {
     // No URI; host is the rest of the URL.
     strncpy(components->host, hostStart, sizeof(components->host) - 1);
     components->host[sizeof(components->host) - 1] = '\0';
+    components->uri = hostStart + strlen(hostStart);
   }
 
   // Split an explicit port off the host ("host:8000"), 0 = default
@@ -263,18 +254,15 @@ static int parseUrl(const char *url, download_url_components_t *components,
   }
 
   // Extract the filename from the URI.
-  // Look for the last '/' in components->uri.
-  const char *lastSlash = strrchr(components->uri, '/');
-  const char *filenameStart = lastSlash ? lastSlash + 1 : components->uri;
-
-  if (filenameStart && filenameStart[0] != '\0') {
-    // Copy the filename into file->filename.
-    strncpy(file->filename, filenameStart, sizeof(file->filename) - 1);
-    file->filename[sizeof(file->filename) - 1] = '\0';
-    // Query strings and fragments are not part of the filename (and '?'
-    // is not a legal FAT character anyway)
-    file->filename[strcspn(file->filename, "?#")] = '\0';
+  // It is what follows the last '/', without the query or the fragment, which
+  // may hold a '/' too.
+  size_t pathLen = strcspn(components->uri, "?#");
+  size_t nameLen = 0;
+  while (nameLen < pathLen && components->uri[pathLen - nameLen - 1] != '/') {
+    nameLen++;
   }
+  snprintf(file->filename, sizeof(file->filename), "%.*s", (int)nameLen,
+           components->uri + pathLen - nameLen);
   if (file->filename[0] == '\0') {
     // If no filename is found, you might decide to use a default name.
     strncpy(file->filename, "default.bin", sizeof(file->filename) - 1);
@@ -396,12 +384,14 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
       downloadErrorOverride = "Too many redirects";
       // Fall through to the non-2xx abort below.
     } else {
-      char location[DOWNLOAD_BUFFLINE_SIZE];
-      if (findHeaderValue(headerData, "Location:", location,
-                          sizeof(location))) {
-        resolveRedirectUrl(location, redirectUrl, sizeof(redirectUrl));
-        DPRINTF("HTTP %d redirect to: %s\n", httpStatus, redirectUrl);
-        redirectPending = true;
+      char *location = malloc(DOWNLOAD_URL_SIZE);
+      redirectPending = location != NULL &&
+                        findHeaderValue(headerData, "Location:", location,
+                                        DOWNLOAD_URL_SIZE) &&
+                        followLocation(location);
+      free(location);
+      if (redirectPending) {
+        DPRINTF("HTTP %d redirect to: %s\n", httpStatus, url);
         free(headerData);
         return ERR_ABRT;  // Abort the body; poll follows the redirect
       }
@@ -663,7 +653,6 @@ download_poll_t download_poll() {
     redirectHops++;
     DPRINTF("Following redirect %d/%d\n", redirectHops,
             DOWNLOAD_MAX_REDIRECT_HOPS);
-    download_setUrl(redirectUrl);
     if (download_start() != DOWNLOAD_OK) {
       downloadStatus = DOWNLOAD_STATUS_FAILED;
       return DOWNLOAD_POLL_ERROR;

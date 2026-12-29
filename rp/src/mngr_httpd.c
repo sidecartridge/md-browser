@@ -2079,7 +2079,7 @@ const char *cgi_download(int iIndex, int iNumParams, char *pcParam[],
 
   decoded_folder = httpd_alloc_str(MNGR_HTTPD_MAX_FOLDER_LEN);
   folder_abs = httpd_alloc_str(MNGR_HTTPD_MAX_FOLDER_LEN);
-  decoded_url = httpd_alloc_str(DOWNLOAD_BUFFLINE_SIZE);
+  decoded_url = httpd_alloc_str(DOWNLOAD_URL_SIZE);
   if (!decoded_folder || !folder_abs || !decoded_url) {
     strcpy(json_buff, "{\"error\":\"out of memory\"}");
     free(decoded_url);
@@ -2101,7 +2101,9 @@ const char *cgi_download(int iIndex, int iNumParams, char *pcParam[],
       }
       has_folder = true;
     } else if (strcmp(pcParam[i], "url") == 0) {
-      if (!url_decode(pcValue[i], decoded_url, DOWNLOAD_BUFFLINE_SIZE)) {
+      // url_decode cuts what does not fit, and half an address is another one
+      if (!url_decode(pcValue[i], decoded_url, DOWNLOAD_URL_SIZE) ||
+          strlen(decoded_url) >= DOWNLOAD_URL_SIZE - 1) {
         DPRINTF("Invalid URL parameter: %s\n", pcValue[i]);
         strcpy(json_buff, "{\"error\":\"invalid url\"}");
         free(decoded_url);

@@ -22,6 +22,8 @@
 #include "network.h"
 
 #define DOWNLOAD_BUFFLINE_SIZE 256
+// GitHub redirects a release file to a signed address of about 950 characters
+#define DOWNLOAD_URL_SIZE 2048
 #define DOWNLOAD_FILENAME_SIZE 64
 #define DOWNLOAD_HOSTNAME_SIZE 128
 #define DOWNLOAD_PROTOCOL_SIZE 16
@@ -64,12 +66,11 @@ typedef enum {
 typedef struct {
   char protocol[DOWNLOAD_PROTOCOL_SIZE];
   char host[DOWNLOAD_HOSTNAME_SIZE];
-  char uri[DOWNLOAD_BUFFLINE_SIZE];
+  const char *uri;  // inside the current address
   uint16_t port;  // Explicit port from the URL, or 0 for the default
 } download_url_components_t;
 
 typedef struct {
-  char url[DOWNLOAD_BUFFLINE_SIZE];
   char filename[DOWNLOAD_FILENAME_SIZE];
 } download_file_t;
 
