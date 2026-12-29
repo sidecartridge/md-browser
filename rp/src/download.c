@@ -11,6 +11,11 @@
 #include <ctype.h>
 #include <strings.h>
 
+#include "miniz.h"
+
+#define DOWNLOAD_NOT_AS_LISTED \
+  "The file did not arrive as listed: reload the page and try again"
+
 // Download
 static FIL file;
 static download_status_t downloadStatus = DOWNLOAD_STATUS_IDLE;
@@ -27,6 +32,12 @@ static int redirectHops = 0;          // Redirects followed for this download
 static bool redirectPending = false;  // A Location target awaits re-issue
 static char redirectUrl[DOWNLOAD_BUFFLINE_SIZE] = {0};
 static char dispositionName[DOWNLOAD_FILENAME_SIZE] = {0};
+static download_expected_t expected = {0};
+static bool hasExpected = false;
+static uint32_t receivedBytes = 0;
+static uint32_t receivedCrc = 0;
+static uint32_t requestId = 0;
+static uint32_t doneId = 0;
 
 // Build "<folder>/<name><suffix>". False when it does not fit: a path is never
 // cut short.
@@ -46,6 +57,10 @@ static bool moveIntoPlace(const char *name) {
     return false;
   }
   bool replacing = f_stat(finalPath, NULL) == FR_OK;
+  if (replacing && hasExpected && !expected.replace) {
+    downloadErrorOverride = "A file with that name already exists";
+    return false;
+  }
   if (replacing) {
     if (!buildPath(oldPath, sizeof(oldPath), name, ".old") ||
         f_rename(finalPath, oldPath) != FR_OK) {
@@ -290,6 +305,11 @@ static err_t httpClientReceiveFileFn(__unused void *arg,
   FRESULT res;
   UINT bytesWritten;
   res = f_write(&file, buffc, ptr->tot_len, &bytesWritten);
+  receivedBytes += ptr->tot_len;
+  if (hasExpected) {
+    receivedCrc = (uint32_t)mz_crc32(
+        receivedCrc, (const unsigned char *)buffc, ptr->tot_len);
+  }
 
   // Free the allocated memory
   free(buffc);
@@ -297,6 +317,8 @@ static err_t httpClientReceiveFileFn(__unused void *arg,
   // Check for file write errors
   if (res != FR_OK || bytesWritten != ptr->tot_len) {
     DPRINTF("Error writing to file: %i\n", res);
+    downloadErrorOverride = (res == FR_OK) ? "The microSD card is full"
+                                           : "Cannot write to the microSD card";
     downloadStatus = DOWNLOAD_STATUS_FAILED;
     pbuf_free(ptr);  // e.g. SD card full: free before aborting, don't leak pool
     return ERR_ABRT;  // Abort on failure
@@ -319,8 +341,7 @@ static err_t httpClientReceiveFileFn(__unused void *arg,
 // Function to parse headers and check Content-Length
 static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
                                          __unused void *arg, struct pbuf *hdr,
-                                         u16_t hdrLen,
-                                         __unused u32_t contentLen) {
+                                         u16_t hdrLen, u32_t contentLen) {
   char *headerData = malloc(hdrLen + 1);
 
   if (headerData == NULL) {
@@ -374,6 +395,18 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
     DPRINTF("HTTP status %d: aborting transfer before body\n", httpStatus);
     free(headerData);
     httpStatusFailed = true;
+    downloadStatus = DOWNLOAD_STATUS_FAILED;
+    return ERR_ABRT;
+  }
+
+  // Nothing to receive when the size already says it is another file
+  // (UINT32_MAX: the server did not say)
+  if (hasExpected && contentLen != UINT32_MAX &&
+      contentLen != expected.size) {
+    DPRINTF("%u bytes instead of %u\n", (unsigned)contentLen,
+            (unsigned)expected.size);
+    free(headerData);
+    downloadErrorOverride = DOWNLOAD_NOT_AS_LISTED;
     downloadStatus = DOWNLOAD_STATUS_FAILED;
     return ERR_ABRT;
   }
@@ -473,6 +506,11 @@ download_err_t download_start() {
   lastHttpStatus = 0;
   httpStatusFailed = false;
   dispositionName[0] = '\0';
+  receivedBytes = 0;
+  receivedCrc = MZ_CRC32_INIT;
+  if (hasExpected) {
+    snprintf(fileUrl.filename, sizeof(fileUrl.filename), "%s", expected.name);
+  }
 
   // Download next to the final name, which download_finish gives it: until
   // then a file that already has that name stays as it is.
@@ -608,9 +646,19 @@ download_err_t download_finish() {
     return DOWNLOAD_FORCEDABORT_ERROR;
   }
 
+  if (hasExpected &&
+      (receivedBytes != expected.size || receivedCrc != expected.crc)) {
+    DPRINTF("%u bytes, CRC-32 %08X\n", (unsigned)receivedBytes,
+            (unsigned)receivedCrc);
+    f_unlink(filepath);
+    downloadErrorOverride = DOWNLOAD_NOT_AS_LISTED;
+    return DOWNLOAD_FORCEDABORT_ERROR;
+  }
+
   // The server-provided name (Content-Disposition) wins over the URL's
-  if (!moveIntoPlace(dispositionName[0] != '\0' ? dispositionName
-                                                : fileUrl.filename)) {
+  if (!moveIntoPlace(!hasExpected && dispositionName[0] != '\0'
+                         ? dispositionName
+                         : fileUrl.filename)) {
     f_unlink(filepath);
     if (downloadErrorOverride == NULL) {
       downloadErrorOverride = "Cannot rename file";
@@ -618,6 +666,7 @@ download_err_t download_finish() {
     return DOWNLOAD_CANNOTRENAMEFILE_ERROR;
   }
   DPRINTF("File downloaded\n");
+  doneId = requestId;
 
   return DOWNLOAD_OK;
 }
@@ -627,6 +676,8 @@ download_status_t download_getStatus() { return downloadStatus; }
 void download_setStatus(download_status_t status) {
   if (status == DOWNLOAD_STATUS_REQUESTED) {
     // A new user-initiated download starts a fresh redirect chain
+    requestId++;
+    receivedBytes = 0;
     redirectHops = 0;
     redirectPending = false;
     downloadErrorOverride = NULL;
@@ -648,6 +699,19 @@ void download_setDstFolder(const char *d) {
 }
 
 const char *download_getDstFolder(void) { return dst_folder; }
+
+void download_setExpected(const download_expected_t *e) {
+  hasExpected = e != NULL;
+  if (hasExpected) {
+    expected = *e;
+  }
+}
+
+uint32_t download_getRequestId(void) { return requestId; }
+
+uint32_t download_getDoneId(void) { return doneId; }
+
+uint32_t download_getReceived(void) { return receivedBytes; }
 
 const download_url_components_t *download_getUrlComponents() {
   return &components;

@@ -141,9 +141,9 @@ class Device:
     def log(self):
         return (self.dir / "log.txt").read_text(errors="replace")
 
-    def raw(self, path, data=None, timeout=10, **query):
-        """The bytes a path answers with. Raises when the firmware crashed."""
-        url = f"{self.url}/{path}" + ("?" + urllib.parse.urlencode(query) if query else "")
+    def raw(self, page, data=None, timeout=10, **query):
+        """The bytes a page or web call answers with. Raises when the firmware crashed."""
+        url = f"{self.url}/{page}" + ("?" + urllib.parse.urlencode(query) if query else "")
         try:
             with urllib.request.urlopen(url, data=data, timeout=timeout) as answer:
                 return answer.read()
@@ -152,8 +152,8 @@ class Device:
                 raise RuntimeError(f"the firmware stopped; see {self.dir}/log.txt") from None
             raise
 
-    def get(self, path, timeout=10, **query):
-        return json.loads(self.raw(path, timeout=timeout, **query))
+    def get(self, page, timeout=10, **query):
+        return json.loads(self.raw(page, timeout=timeout, **query))
 
     def wait_download(self, limit=30):
         """Poll download_status.cgi as the pages do; the last answer."""

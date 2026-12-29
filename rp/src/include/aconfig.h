@@ -15,6 +15,10 @@
 
 #define ACONFIG_PARAM_FOLDER "FOLDER"
 #define ACONFIG_PARAM_MODE "MODE"
+#define ACONFIG_PARAM_HOST "HOST"
+
+// Where the public storage is: the pages and store_get.cgi add the path
+#define ACONFIG_HOST_DEFAULT "http://ataristdb.sidecartridge.com/v2"
 
 #define ACONFIG_SUCCESS 0
 #define ACONFIG_INIT_ERROR -1

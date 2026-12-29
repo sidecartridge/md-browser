@@ -516,9 +516,13 @@ static const char *json_download_status_response(void) {
   size_t json_len = 0;
   json_buff[0] = '\0';
   if (!json_appendf(json_buff, sizeof(json_buff), &json_len,
-                    "{\"status\":\"%s\",\"active\":%s,\"folder\":",
+                    "{\"status\":\"%s\",\"active\":%s,\"id\":%lu,\"done\":%lu,"
+                    "\"received\":%lu,\"folder\":",
                     download_status_to_string(status),
-                    download_job_active() ? "true" : "false") ||
+                    download_job_active() ? "true" : "false",
+                    (unsigned long)download_getRequestId(),
+                    (unsigned long)download_getDoneId(),
+                    (unsigned long)download_getReceived()) ||
       !json_append_escaped_string(json_buff, sizeof(json_buff), &json_len,
                                   download_getDstFolder()) ||
       !json_appendf(json_buff, sizeof(json_buff), &json_len, ",\"url\":") ||
@@ -2119,11 +2123,125 @@ const char *cgi_download(int iIndex, int iNumParams, char *pcParam[],
   DPRINTF("Download request: folder=%s, url=%s\n", folder_abs, decoded_url);
   download_setDstFolder(folder_abs);
   download_setUrl(decoded_url);
+  download_setExpected(NULL);
   download_setStatus(DOWNLOAD_STATUS_REQUESTED);
   free(decoded_url);
   free(folder_abs);
   free(decoded_folder);
 
+  return json_download_status_response();
+}
+
+// A path inside the public storage: "/console/DISK/8A/8A01F3C2.D01"
+static bool store_path_is_valid(const char *path) {
+  if (path[0] != '/' || strstr(path, "..") != NULL) return false;
+  for (const char *c = path; *c != '\0'; c++) {
+    if (!isalnum((unsigned char)*c) && strchr("/._-", *c) == NULL) return false;
+  }
+  return true;
+}
+
+// A name the card can hold as it is: the page chooses it, nothing is replaced
+static bool card_name_is_valid(const char *name) {
+  size_t len = strlen(name);
+  if (len == 0 || name[0] == ' ' || name[0] == '.' || name[len - 1] == ' ' ||
+      name[len - 1] == '.') {
+    return false;
+  }
+  for (const char *c = name; *c != '\0'; c++) {
+    if (*c < ' ' || *c > '~' || strchr("\\/:*?\"<>|", *c) != NULL) return false;
+  }
+  return true;
+}
+
+/**
+ * @brief Download a file of the public storage (the HOST setting) to the card.
+ *
+ * Parameters: folder; path, inside the storage; name, on the card; size and
+ * crc (CRC-32, 8 hex digits), as the storage lists them; replace=1 to replace
+ * a file that has the name, which is otherwise refused with "exists":true.
+ * Answers like download_status.cgi. The file is on the card when "done"
+ * reaches this answer's "id".
+ */
+static const char *cgi_store_get(int iIndex, int iNumParams, char *pcParam[],
+                                 char *pcValue[]) {
+  LWIP_UNUSED_ARG(iIndex);
+  if (reject_if_copy_active()) return "/json.shtml";
+  if (download_job_active()) {
+    strcpy(json_buff, "{\"error\":\"download already in progress\"}");
+    return "/json.shtml";
+  }
+
+  // One request at a time reaches this, on the main loop
+  static char value[DOWNLOAD_BUFFLINE_SIZE];
+  static char folder[DOWNLOAD_BUFFLINE_SIZE];
+  static char url[DOWNLOAD_BUFFLINE_SIZE];
+  static download_expected_t wanted;
+  memset(&wanted, 0, sizeof(wanted));
+  folder[0] = url[0] = '\0';
+  bool has_crc = false;
+  const char *error = NULL;
+
+  for (int i = 0; i < iNumParams && error == NULL; i++) {
+    // url_decode cuts what does not fit: a full buffer is refused
+    if (!url_decode(pcValue[i], value, sizeof(value)) ||
+        strlen(value) >= sizeof(value) - 1) {
+      error = "parameter too long";
+    } else if (!strcmp(pcParam[i], "folder")) {
+      if (!normalize_and_validate_path(value, folder, sizeof(folder))) {
+        error = "invalid folder";
+      }
+    } else if (!strcmp(pcParam[i], "path")) {
+      SettingsConfigEntry *host =
+          settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_HOST);
+      int len = snprintf(url, sizeof(url), "%s%s",
+                         host != NULL ? host->value : ACONFIG_HOST_DEFAULT,
+                         value);
+      if (!store_path_is_valid(value) || len >= (int)sizeof(url)) {
+        error = "invalid path";
+      }
+    } else if (!strcmp(pcParam[i], "name")) {
+      if (!card_name_is_valid(value) || strlen(value) >= sizeof(wanted.name)) {
+        error = "invalid file name";
+      } else {
+        strcpy(wanted.name, value);
+      }
+    } else if (!strcmp(pcParam[i], "size")) {
+      wanted.size = (uint32_t)strtoul(value, NULL, 10);
+    } else if (!strcmp(pcParam[i], "crc")) {
+      char *end = NULL;
+      wanted.crc = (uint32_t)strtoul(value, &end, 16);
+      has_crc = strlen(value) == 8 && *end == '\0';
+    } else if (!strcmp(pcParam[i], "replace")) {
+      wanted.replace = !strcmp(value, "1");
+    }
+  }
+  if (error == NULL && (folder[0] == '\0' || url[0] == '\0' ||
+                        wanted.name[0] == '\0' || wanted.size == 0 ||
+                        !has_crc)) {
+    error = "bad request";
+  }
+  if (error == NULL && !wanted.replace) {
+    int len = snprintf(value, sizeof(value), "%s/%s", folder, wanted.name);
+    if (len >= (int)sizeof(value)) {
+      error = "The folder and the file name are too long";
+    } else if (f_stat(value, NULL) == FR_OK) {
+      strcpy(json_buff,
+             "{\"error\":\"A file with that name already exists\","
+             "\"exists\":true}");
+      return "/json.shtml";
+    }
+  }
+  if (error != NULL) {
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}", error);
+    return "/json.shtml";
+  }
+
+  DPRINTF("Storage request: %s to %s/%s\n", url, folder, wanted.name);
+  download_setDstFolder(folder);
+  download_setUrl(url);
+  download_setExpected(&wanted);
+  download_setStatus(DOWNLOAD_STATUS_REQUESTED);
   return json_download_status_response();
 }
 
@@ -3494,6 +3612,7 @@ static const tCGI cgi_handlers[] = {
     {"/folder.cgi", cgi_folder},
     {"/download.cgi", cgi_download},
     {"/download_status.cgi", cgi_download_status},
+    {"/store_get.cgi", cgi_store_get},
     {"/ls.cgi", cgi_ls},
     {"/img_ls.cgi", cgi_img_ls},
     {"/upload_start.cgi", cgi_upload_start},

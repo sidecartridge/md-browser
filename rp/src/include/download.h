@@ -73,6 +73,14 @@ typedef struct {
   char filename[DOWNLOAD_FILENAME_SIZE];
 } download_file_t;
 
+// What a file of the public storage must turn out to be
+typedef struct {
+  char name[DOWNLOAD_FILENAME_SIZE];  // on the card
+  uint32_t size;
+  uint32_t crc;  // CRC-32, as zlib's
+  bool replace;  // a file that already has the name
+} download_expected_t;
+
 /**
  * @brief Initiates the download by parsing the current URL, opening a temporary
  * file, and starting the HTTP client request for the file. Checks and prepares
@@ -176,6 +184,23 @@ void download_setDstFolder(const char *folder);
  * @return The current folder path.
  */
 const char *download_getDstFolder(void);
+
+/**
+ * @brief Says what the next download must be, or NULL when nobody knows: then
+ * the name comes from the server or the URL, a file with that name is replaced,
+ * and only the transfer itself is checked. Call it before every request.
+ */
+void download_setExpected(const download_expected_t *expected);
+
+/**
+ * @brief The number of the last request, and of the last one whose file
+ * reached the card under its final name. They count from 1 at each boot.
+ */
+uint32_t download_getRequestId(void);
+uint32_t download_getDoneId(void);
+
+/** @brief Bytes received so far of the current or last download. */
+uint32_t download_getReceived(void);
 
 const char *download_getErrorString();
 
