@@ -24,7 +24,8 @@ Failures for one file, by a prefix on its path (any served path):
   /_stall/<path>      the headers and a little of the body, then nothing until the client gives up
   /_drop/<path>       the connection closed halfway through the body
   /_slow/<path>       the file at 4 KB/s, whatever --kbps says
-  /_redirect/<path>   302 to /<path> (a host-relative Location)
+  /_redirect/<path>   302 to /<path> (a host-relative Location); with ?pad=N, N characters
+                      longer, as a signed address is
   /_chunked/<path>    the file with Transfer-Encoding: chunked (a client that saves the body
                       as it comes must refuse it, or the framing ends up in the file)
   /_lowercase/<path>  as _truncated, with the header's name in lower case
@@ -174,7 +175,9 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
             if failure == "_redirect":
                 target = "/" + path if head == "_redirect" else "/_direct/" + path
                 self.send_response(302)
-                self.send_header("Location", target + (f"?{url.query}" if url.query else ""))
+                pad = int(urllib.parse.parse_qs(url.query).get("pad", ["0"])[0])
+                query = url.query + "&sig=" + ("a/b+" * pad)[:pad] if pad else url.query
+                self.send_header("Location", target + (f"?{query}" if query else ""))
                 self.send_header("Content-Length", "0")
                 self.send_header("Connection", "close")
                 self.end_headers()

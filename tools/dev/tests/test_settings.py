@@ -1,4 +1,5 @@
 """Settings kept across an update: flash as other versions leave it."""
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -13,6 +14,17 @@ class Settings(unittest.TestCase):
         with Device(name="settings") as dev:
             flash = bytearray((dev.dir / "flash.bin").read_bytes())
             made_up = dev.dir / "made_up.bin"
+            log = dev.log()
+        # Nothing but zeros after the last setting, and as many defaults as
+        # were saved: neither the heap nor what follows the list
+        counts = []
+        for start in (ms.GLOBAL, ms.app_sector(flash)):
+            saved = ms.entries(flash, start)
+            counts.append(str(len(saved) - 1))  # the version's mark is one
+            rest = flash[start + len(saved) * ms.ENTRY:start + ms.SECTOR]
+            self.assertEqual(sum(byte != 0 for byte in rest), 0, hex(start))
+        self.assertEqual(re.findall(r"Default entries count: (\d+)", log)[-2:], counts)
+
         app = ms.app_sector(flash)
         flash = bytearray(ms.set_values(flash, {"FOLDER": "/mine"}))
         # Versions up to v2.1.1 wrote unused memory after the last setting,
