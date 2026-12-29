@@ -6,9 +6,8 @@ set -euo pipefail
 # Down to main path
 cd ..
 
-# Install SDK needed for building
-git submodule init
-git submodule update --init --recursive
+# Install the SDKs needed for building. emu/emumd is not one of them.
+git submodule update --init --recursive pico-sdk pico-extras fatfs-sdk
 
 # Pin the building versions
 echo "Pinning the SDK versions..."
