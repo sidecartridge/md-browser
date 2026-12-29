@@ -16,7 +16,7 @@ test('a set reaches the card, one disk after another', async () => {
   await page.click('.games-job');
   await until('done', 3);
   for (const { name, data } of disks) assert.ok(readFileSync(join(dev.sd, name)).equals(data), name);
-  assert.deepEqual(readdirSync(dev.sd).filter(n => /\.(part|old)$/.test(n)), []);
+  assert.deepEqual(readdirSync(dev.sd).filter(n => /\.(downloading|old)$/.test(n)), []);
 });
 
 test('a file already there is kept until the user says so', async () => {
