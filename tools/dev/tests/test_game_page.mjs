@@ -44,7 +44,8 @@ test('says that the list has changed under an open page', async () => {
   await fail('html200&only=.SET');
   await page.send('Page.navigate', { url: 'about:blank' });
   await page.goto(`${dev.url}/browser_home.shtml#game=${Store.hex(game.id)}`);
-  await page.until(`document.querySelector('.game-disks')?.innerText.includes('The list of games has changed')`);
+  // Seen, not only there: the text of what is hidden counts while the page is being drawn
+  await page.until(`(e => e?.getClientRects().length && e.innerText.includes('The list of games has changed'))(document.querySelector('.game-disks [role=alert]'))`);
   await fail('');
   await button('Load it again');
   await page.until(`document.querySelectorAll('.game-disk').length === 2`);

@@ -137,7 +137,11 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
       const at = await page.until(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.offsetParent !== null || e.getClientRects().length);
         if (!e) return null; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect();
         const x = r.x + r.width / 2, y = r.y + r.height / 2, top = document.elementFromPoint(x, y);
-        return top && (e.contains(top) || top.contains(e)) ? { x, y } : null; })()`);
+        return top && (e.contains(top) || top.contains(e)) ? { x, y } : null; })()`).catch(async error => {
+        throw new Error(`${error.message}\nwhat it finds: ${await page.eval(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(selector)})].map(e => {
+          const r = e.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return { is: e.outerHTML.slice(0, 200), at: [r.x, r.y, r.width, r.height], under: top?.outerHTML.slice(0, 200) }; })) + ' in ' + innerWidth + 'x' + innerHeight + ' at ' + location.href`)}`);
+      });
       for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 });
     },
     type: async (selector, text) => {
