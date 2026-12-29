@@ -129,6 +129,16 @@ class Uploads(FileCase):
         self.assertIn(b"chunk_ok", self.chunk("X1", 0, b"new"))
         self.ok(self.dev.get("upload_end.cgi", token="X1", size=3000))
 
+    def test_slow_network(self):
+        # A piece that stops for a while, as Wi-Fi does, is not a lost one
+        self.ok(self.start("W1"))
+        slow = self.half_a_piece("W1")
+        time.sleep(4)
+        slow.sendall(b"o" * 5192)
+        self.assertIn(b"chunk_ok", slow.recv(4096))
+        self.ok(self.dev.get("upload_end.cgi", token="W1", size=8192))
+        self.assertEqual(self.files(), {"A.BIN": b"o" * 8192})
+
     def test_names_too_long(self):
         # Cut short, both would be the same file
         for name in ("n" * 140 + "1.ST", "n" * 140 + "2.ST"):
