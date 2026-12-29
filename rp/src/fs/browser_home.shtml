@@ -43,9 +43,24 @@
       }
     }
 
+    const pause = ms => new Promise(done => setTimeout(done, ms));
+
+    // The device's answer to a web call. It can be slow while it writes to the
+    // card, so what only reads is asked again.
+    async function ask(call, tries = 1) {
+      for (;;) {
+        try {
+          return await (await fetch(call, { cache: 'no-store', signal: AbortSignal.timeout(10000) })).json();
+        } catch (_) {
+          if (!--tries) throw new Error('The Multi-device does not answer');
+          await pause(1000);
+        }
+      }
+    }
+
     function appManager() {
       // Outside the page's reactive state: thousands of records nobody edits
-      let all = [], fresh = [];
+      let all = [], fresh = [], at = '', left = {};
       return {
         letters: Store.LETTERS,
         state: 'loading',
@@ -59,6 +74,15 @@
         query: '',
         found: 0,
         shown: [],
+        opened: [],
+        text: {},
+        disks: [],
+        disksFailed: false,
+        folder: '/',
+        folders: [],
+        picking: false,
+        pickedFolder: '/',
+        job: null,
         navMenuOpen: false,
         returningToBooster: false,
         boosterConfirmVisible: false,
@@ -68,7 +92,9 @@
         bannerType: 'info',
         bannerMessage: '',
         async init() {
+          history.scrollRestoration = 'manual';
           window.addEventListener('hashchange', () => this.route());
+          window.addEventListener('beforeunload', event => { if (this.job) event.preventDefault(); });
           await this.loadGames();
         },
         async loadGames() {
@@ -91,10 +117,26 @@
           this.route();
         },
         // The address says what is shown, so Back works and a view can be
-        // kept: #new, #A (0 for numbers), #find=xenon
+        // kept: #new, #A (0 for numbers), #find=xenon, #game=1ECD37AB
         route() {
           if (this.state !== 'ready') return;
           const hash = decodeURIComponent(location.hash.slice(1));
+          if (hash !== at) {
+            left[at] = scrollY;
+            const top = hash.startsWith('game=') ? 0 : left[hash] || 0;
+            this.$nextTick(() => scrollTo(0, top));
+            at = hash;
+          }
+          const game = hash.startsWith('game=') && all.find(g => Store.hex(g.id) === hash.slice(5));
+          if (game) {
+            this.view = 'game';
+            this.query = '';
+            this.shown = all.filter(g => g.set === game.set && g !== game).map(g => ({ game: g }));
+            this.found = this.shown.length;
+            this.openGame(game);
+            return;
+          }
+          this.opened = [];
           if (hash.startsWith('find=')) {
             this.view = 'find';
             this.query = hash.slice(5);
@@ -122,6 +164,7 @@
         },
         letterName(letter) { return letter === '0' ? '0–9' : letter; },
         heading() {
+          if (this.view === 'game') return this.disks.length > 1 ? 'Also on these disks' : 'Also on this disk';
           if (this.view === 'new') return 'New homebrew';
           if (this.view === 'find') return `“${this.query.trim()}”`;
           return this.letter === '0' ? 'Numbers and symbols' : this.letter;
@@ -135,6 +178,112 @@
         },
         about(game) { return [game.publisher, game.year || ''].filter(Boolean).join(' · '); },
         day(date) { return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }); },
+        // --- A game and its disks
+        async openGame(game) {
+          this.opened = [game];
+          this.text = {};
+          this.disksFailed = false;
+          if (this.job && this.job.id === game.id) {
+            this.disks = this.job.disks;
+          } else {
+            this.disks = [];
+          }
+          const still = () => this.opened[0]?.id === game.id;
+          if (game.txt !== null) {
+            Store.read(STORE + Store.textPath(game), b => Store.parseText(b, game.txt))
+              .then(text => { if (still()) this.text = text; }, () => {});
+          }
+          if (this.disks.length) return;
+          try {
+            const disks = await Store.read(STORE + Store.setPath(game),
+              b => Store.parseSet(b, game.set, game.disks, game.setCrc));
+            if (still()) this.disks = disks.map(d => ({ ...d, name: Store.cardName(d.label), state: '', percent: 0, error: '' }));
+          } catch (_) {
+            if (still()) this.disksFailed = true;
+          }
+        },
+        screens(game) {
+          return [['Title screen', Store.picturePath(game), game.pic], ['The game', Store.playPath(game), game.ply]]
+            .filter(([, , crc]) => crc !== null).map(([name, path, crc]) => ({ name, path, crc }));
+        },
+        // Verdicts of the collection's tests; the published disk is the patched one
+        facts(game) {
+          const says = ['', 'works', 'works, patched for the Multi-device', 'does not work'];
+          return [['Atari ST', says[game.st]], ['Atari STE', says[game.ste]],
+            ['Memory', game.ram ? (game.ram < 1024 ? `${game.ram} KB` : `${game.ram / 1024} MB`) : '']]
+            .filter(([, value]) => value).map(([name, value]) => ({ name, value }));
+        },
+        left() { return this.disks.filter(d => !['done', 'exists'].includes(d.state)); },
+        downloadLabel() {
+          if (this.disks.some(d => d.state === 'failed')) return 'Try again';
+          const left = this.left().length;
+          if (left < this.disks.length) return left === 1 ? 'Download the other disk' : `Download the other ${left} disks`;
+          return left === 1 ? 'Download to the card' : `Download the ${left} disks to the card`;
+        },
+        diskState(disk) {
+          return { waiting: 'Waiting', loading: `${disk.percent}%`, done: 'On the card', failed: disk.error,
+            exists: 'A file with this name is already on the card. It may hold your saved games.' }[disk.state] || '';
+        },
+        jobLine() {
+          if (!this.job) return '';
+          const now = this.job.disks.findIndex(d => d.state === 'loading');
+          return now < 0 ? '' : `${this.job.disks[now].name}, ${this.job.disks[now].percent}%`;
+        },
+        // One disk at a time: the device downloads one file, this page keeps the rest
+        async download(game, disks, replace = false) {
+          if (this.job) return;
+          this.job = { id: game.id, title: game.title, disks: this.disks, folder: this.folder, stopped: false };
+          const job = this.job;
+          for (const disk of disks) { disk.state = 'waiting'; disk.error = ''; }
+          for (const disk of disks) {
+            if (job.stopped) break;
+            await this.downloadDisk(disk, job.folder, replace);
+            if (disk.state === 'failed') break;
+          }
+          for (const disk of disks) if (disk.state === 'waiting') disk.state = '';
+          this.job = null;
+          if (this.opened[0]?.id !== game.id) {
+            const bad = disks.some(d => d.state !== 'done');
+            this.showBanner(bad ? `${game.title}: not every disk is on the card.` : `${game.title} is on the card.`, bad ? 'warning' : 'success');
+          }
+        },
+        async downloadDisk(disk, folder, replace) {
+          disk.state = 'loading';
+          disk.percent = 0;
+          try {
+            const { path, name, size, crc } = disk;
+            const query = new URLSearchParams({ folder, path, name, size, crc: Store.hex(crc) });
+            if (replace) query.set('replace', 1);
+            const { id, error, exists } = await ask('/store_get.cgi?' + query);
+            if (exists) { disk.state = 'exists'; return; }
+            if (error) throw new Error(error);
+            for (;;) {
+              await pause(500);
+              const now = await ask('/download_status.cgi', 10);
+              if (now.done === id) { disk.state = 'done'; return; }
+              if (now.id !== id) throw new Error('Another download took its place');
+              if (now.status === 'failed') throw new Error(now.error);
+              disk.percent = Math.min(99, Math.floor(100 * now.received / size));
+            }
+          } catch (error) {
+            disk.error = error.message;
+            disk.state = 'failed';
+          }
+        },
+        // --- The folder of the card
+        async pickFolder(folder) {
+          this.picking = true;
+          this.pickedFolder = folder;
+          this.folders = [];
+          const list = await ask('/folder.cgi?folder=' + encodeURIComponent(folder), 3).catch(() => []);
+          if (this.pickedFolder === folder) this.folders = Array.isArray(list) ? list : [];
+        },
+        parentFolder() { return this.pickedFolder.replace(/\/[^/]*$/, '') || '/'; },
+        useFolder() {
+          if (this.folder !== this.pickedFolder) for (const disk of this.disks) disk.state = '';
+          this.folder = this.pickedFolder;
+          this.picking = false;
+        },
         picture(canvas, path, crc) {
           canvas.picture = { path, crc };
           pictures.observe(canvas);
@@ -285,7 +434,71 @@
             </template>
           </div>
         </section>
-        <section>
+        <a class="games-job" x-show="job && opened[0]?.id !== job.id" :href="job && '#game=' + Store.hex(job.id)" role="status">
+          <i class="fas fa-spinner fa-spin"></i>
+          <span>Downloading <strong x-text="job?.title"></strong>: <span x-text="jobLine()"></span></span>
+        </a>
+        <template x-for="game in opened" :key="game.id">
+          <article class="game">
+            <h2 x-text="game.title"></h2>
+            <p class="games-note" x-show="about(game)" x-text="about(game)"></p>
+            <div class="game-screens" x-show="screens(game).length">
+              <template x-for="screen in screens(game)" :key="screen.path">
+                <span class="game-picture">
+                  <canvas width="0" height="0" role="img" :aria-label="screen.name"
+                    x-init="picture($el, screen.path, screen.crc)"></canvas>
+                </span>
+              </template>
+            </div>
+            <p x-show="text.description" x-text="text.description"></p>
+            <dl class="game-facts">
+              <template x-for="fact in facts(game)" :key="fact.name">
+                <div>
+                  <dt x-text="fact.name"></dt>
+                  <dd x-text="fact.value"></dd>
+                </div>
+              </template>
+              <div x-show="text.steps">
+                <dt>To start it</dt>
+                <dd x-text="text.steps"></dd>
+              </div>
+            </dl>
+            <section class="game-disks">
+              <h3 x-text="game.disks > 1 ? `${game.disks} disks` : 'Disk'"></h3>
+              <div x-show="disksFailed" role="alert">
+                <p>The storage doesn’t answer, so the disks can’t be shown.</p>
+                <button type="button" class="pure-button" @click="openGame(game)">Try again</button>
+              </div>
+              <ul>
+                <template x-for="disk in disks" :key="disk.number">
+                  <li>
+                    <div class="game-disk">
+                      <span class="game-disk-name" x-text="disk.name"></span>
+                      <span class="games-note" x-show="disks.length > 1 && disk.number === game.diskNumber">the game is on this disk</span>
+                      <span class="game-disk-size" x-text="`${Math.round(disk.size / 1024)} KB`"></span>
+                    </div>
+                    <progress x-show="disk.state === 'loading'" max="100" :value="disk.percent"></progress>
+                    <p class="game-disk-state" :class="'is-' + disk.state" x-show="disk.state" x-text="diskState(disk)" role="status"></p>
+                    <button type="button" class="pure-button" x-show="disk.state === 'exists'" :disabled="!!job"
+                      @click="download(game, [disk], true)">Replace it</button>
+                  </li>
+                </template>
+              </ul>
+              <div class="game-download" x-show="disks.length">
+                <p>To the folder <strong x-text="folder"></strong>
+                  <button type="button" class="game-folder" :disabled="!!job" @click="pickFolder(folder)">Change</button>
+                </p>
+                <button type="button" class="pure-button pure-button-primary" x-show="!job && left().length"
+                  @click="download(game, left())" x-text="downloadLabel()"></button>
+                <button type="button" class="pure-button" x-show="job && job.id === game.id && disks.some(d => d.state === 'waiting')"
+                  :disabled="job?.stopped" @click="job.stopped = true"
+                  x-text="job?.stopped ? 'Stopping after this disk' : 'Stop after this disk'"></button>
+                <p class="games-note" x-show="job && job.id !== game.id">Another game is being downloaded.</p>
+              </div>
+            </section>
+          </article>
+        </template>
+        <section x-show="view !== 'game' || found">
           <div class="games-heading">
             <h2 x-text="heading()"></h2>
             <span class="browser-count-badge" x-text="found.toLocaleString()"></span>
@@ -323,6 +536,28 @@
     </div>
 
   </main>
+  <div x-show="picking" x-cloak class="modal" @keydown.escape.window="picking = false">
+    <div class="modal-overlay" @click="picking = false"></div>
+    <div class="modal-content" role="dialog" aria-label="Folder of the card">
+      <h3>Folder of the card</h3>
+      <p><strong x-text="pickedFolder"></strong></p>
+      <ul class="folder-list">
+        <li x-show="pickedFolder !== '/'">
+          <button type="button" class="pure-button" @click="pickFolder(parentFolder())">..</button>
+        </li>
+        <template x-for="name in folders" :key="name">
+          <li>
+            <button type="button" class="pure-button" x-text="name"
+              @click="pickFolder(pickedFolder.replace(/\/$/, '') + '/' + name)"></button>
+          </li>
+        </template>
+      </ul>
+      <div class="modal-buttons">
+        <button type="button" class="pure-button" @click="picking = false">Cancel</button>
+        <button type="button" class="pure-button pure-button-primary" @click="useFolder()">Use this folder</button>
+      </div>
+    </div>
+  </div>
   <div x-show="boosterConfirmVisible" x-cloak class="modal">
     <div class="modal-overlay" @click="closeBoosterConfirm()"></div>
     <div class="modal-content booster-confirm-modal">
