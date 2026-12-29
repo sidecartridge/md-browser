@@ -5,7 +5,8 @@ work on and runs it in a fork of Hatari, with an emulated Multi-device on the ca
 pages, the web calls, the microSD card (a folder) and downloads all work; no board is needed.
 
 ```sh
-git submodule update --init emu/emumd     # its own submodules are not needed
+git submodule update --init emu/emumd pico-sdk pico-extras fatfs-sdk
+git -C pico-sdk submodule update --init lib/lwip lib/mbedtls
 tools/dev/build_hatari_fork.sh            # once, some minutes: CMake, SDL2, a C compiler
 mkdir -p emu/tos && ln -s /path/to/tos104uk.img emu/tos/
 
@@ -31,6 +32,7 @@ Python 3.8 or later, and the page tests Node 22 and Chrome.
 
 | Here | Why |
 | --- | --- |
+| The card is a folder, through EmuMD's own FatFs calls | Names, sizes and folders behave the same. The hidden mark, FAT's rules for names, a full card and card errors do not show. |
 | No USB drive: `shim/usb_mass.h`, `standins.c`; `usb_mass.c` and `usb_descriptors.c` are not built | EmuMD has no USB, and TinyUSB drives the RP2040's registers. |
 | `shim/crash.h` always says there was no crash | fatfs-sdk's version is an ARM fault handler. A crash here stops Hatari. |
 | `shim/malloc.h` reports zeros, `standins.c` has `__StackLimit` | Free memory means nothing here: **an out-of-memory fault never shows**. |

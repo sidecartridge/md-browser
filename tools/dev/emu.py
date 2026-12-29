@@ -108,7 +108,7 @@ class Device:
         seed.unlink()
         self.proc = self._hatari(flash, "--md-option", f"wifi_forward=tcp:{self.port}:80",
                                  "--run-vbls", "100000000")
-        end = time.monotonic() + 20
+        end = time.monotonic() + 60  # a busy computer takes its time
         while True:
             try:
                 self.get("download_status.cgi", timeout=2)
