@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css"
     crossorigin="anonymous" referrerpolicy="no-referrer" />
 
+  <script src="/contribute.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
   <script>
     function fileManager() {
@@ -2516,8 +2517,7 @@
     <div class="app-nav-inner">
       <a href="/browser_home.shtml" class="app-nav-link" @click="navMenuOpen = false">Floppy DB</a>
       <a href="#" class="app-nav-link is-active" aria-current="page">File Manager</a>
-      <a href="https://docs.sidecartridge.com/sidecartridge-multidevice/publicfloppydb/#how-to-contribute"
-        target="_blank" class="app-nav-link" @click="navMenuOpen = false">Contribute</a>
+      <a href="#" class="app-nav-link" @click.prevent="navMenuOpen = false; openContribute()">Contribute</a>
       <a href="https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/browser/" target="_blank"
         class="app-nav-link" @click="navMenuOpen = false">Help</a>
       <a href="#" class="app-nav-link app-nav-link-booster" :class="{'is-disabled': returningToBooster}"

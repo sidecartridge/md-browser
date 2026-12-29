@@ -96,7 +96,7 @@ Both sides derive offsets from their own constants — m68k in `main.s`, RP in `
 - Infrastructure: `gconfig.c`/`aconfig.c` (global vs per-app config in dedicated flash sectors, on top of `settings/`), `select.c` (SELECT button → reset / factory erase), `reset.c`, `blink.c`, `tprotocol.h`.
 
 ### Web UI (`rp/src/fs/`)
-Plain HTML/SHTML/CSS (`index.html`, `fmanager_home.shtml`, `browser_home.shtml`, `store.js`, `json.shtml`, `error.shtml`, `styles.css`, `favicon.png`). At build time `external/generate_fsdata.pl` + a **modified** `makefsdata` (adds text/css headers) minify and embed them into `fsdata_srv.c`. CMake tracks `fs/*`, so editing an asset regenerates the file automatically; edit the assets, never the generated C.
+Plain HTML/SHTML/CSS (`index.html`, `fmanager_home.shtml`, `browser_home.shtml`, `store.js`, `contribute.js`, `json.shtml`, `error.shtml`, `styles.css`, `favicon.png`). At build time `external/generate_fsdata.pl` + a **modified** `makefsdata` (adds text/css headers) minify and embed them into `fsdata_srv.c`. CMake tracks `fs/*`, so editing an asset regenerates the file automatically; edit the assets, never the generated C.
 
 The browser, not the device, reads the Floppy DB's list from `http://ataristdb.sidecartridge.com/v2` (`store.js` holds the binary formats); the device only downloads the disks.
 

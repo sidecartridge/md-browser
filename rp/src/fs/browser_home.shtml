@@ -21,6 +21,7 @@
 
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
   <script src="/store.js"></script>
+  <script src="/contribute.js"></script>
 
   <script>
     const STORE = '<!--#STORE-->';
@@ -394,8 +395,7 @@
     <div class="app-nav-inner">
       <a href="#" class="app-nav-link is-active" aria-current="page">Floppy DB</a>
       <a href="/fmanager_home.shtml" class="app-nav-link" @click="navMenuOpen = false">File Manager</a>
-      <a href="https://docs.sidecartridge.com/sidecartridge-multidevice/publicfloppydb/#how-to-contribute"
-        target="_blank" class="app-nav-link" @click="navMenuOpen = false">Contribute</a>
+      <a href="#" class="app-nav-link" @click.prevent="navMenuOpen = false; openContribute()">Contribute</a>
       <a href="https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/browser/" target="_blank"
         class="app-nav-link" @click="navMenuOpen = false">Help</a>
       <a href="#" class="app-nav-link app-nav-link-booster" :class="{'is-disabled': returningToBooster}"

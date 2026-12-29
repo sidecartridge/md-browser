@@ -470,6 +470,54 @@ body {
   margin-left: 0.5rem;
 }
 
+#contribute {
+  box-sizing: border-box;
+  width: min(34rem, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  line-height: 1.5;
+}
+
+#contribute > div {
+  padding: 1.5rem;
+}
+
+#contribute::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+#contribute h3 {
+  margin: 0 0 0.75rem;
+}
+
+#contribute ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+#contribute li {
+  margin-bottom: 1rem;
+}
+
+#contribute li .pure-button {
+  margin: 0 0.25rem 0.4rem 0;
+}
+
+#contribute input,
+#contribute textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin: 0.4rem 0;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
 .booster-confirm-modal h3 {
   margin-top: 0;
   color: #8a3d00;

@@ -122,6 +122,46 @@ test('without the list of new games it starts at the first letter', async () => 
   assert.equal(await page.eval(`document.querySelector('.games-letter-new').getClientRects().length`), 0);
 });
 
+test('Contribute: the form with a GitHub account, an email without', async () => {
+  const address = ['ataristfloppydb', 'gooddatalabs.com'].join('@');
+  assert.ok(!readFileSync(fileURLToPath(new URL('../../../rp/src/fs/contribute.js', import.meta.url)), 'utf8').includes(address));  // spam
+  const shown = selector => page.eval(`!!document.querySelector('#contribute ${selector}')?.getClientRects().length`);
+  const start = () => page.eval(`[...document.querySelectorAll('a')].find(a => a.innerText.trim() === 'Contribute').click()`);
+  const size = (width, height) => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+  for (const [width, name] of [[1280, 'contribute'], [390, 'contribute-phone']]) {
+    await size(width, 844);
+    await start();
+    assert.deepEqual([await shown('[data-step=choose]'), await shown('[data-step=email]')], [true, false]);
+    assert.deepEqual(await page.eval(`(a => [a.innerText, a.href, a.target])(document.querySelector('#contribute [data-form]'))`),
+      ['I have a GitHub account', 'https://github.com/sidecartridge/atarist-public-floppy-db/issues/new?template=submit-a-disk.yml', '_blank']);
+    await page.shot(join(dev.dir, `${name}.png`));
+    await page.click('#contribute [data-email]');
+    assert.deepEqual([await shown('[data-step=choose]'), await shown('[data-step=email]')], [false, true]);
+    assert.ok(await page.eval(`document.querySelector('#contribute').scrollWidth <= document.querySelector('#contribute').clientWidth`));
+    await page.shot(join(dev.dir, `${name}-email.png`));
+    await page.click('#contribute [data-close]');
+    assert.equal(await page.eval(`document.querySelector('#contribute').open`), false);
+  }
+  await size(1280, 900);
+
+  await start();
+  await page.click('#contribute [data-email]');
+  const mail = new URL(await page.eval(`document.querySelector('#contribute [href^=mailto]').href`));
+  assert.equal(mail.pathname, address);
+  assert.equal(mail.searchParams.get('subject'), 'Disk for the Atari ST Public Floppy Database');
+  const body = mail.searchParams.get('body');
+  assert.match(body, /^File:\r\nName:\r\nAuthor:\r\nCategory: .*\r\nComputer: .*\r\nDescription: .*\r\nNotes: .*\r\n\r\nI made these disks/);
+  // What would be copied: a real copy would replace the clipboard of whoever runs this
+  await page.eval(`window.copied = []; document.execCommand = () => { const e = document.activeElement; copied.push(e.value.slice(e.selectionStart, e.selectionEnd)); return true; }`);
+  await page.click('#contribute [data-copy=input]');
+  await page.click('#contribute [data-copy=textarea]');
+  assert.deepEqual(await page.eval('copied'), [address, body.replaceAll('\r', '')]);
+  assert.equal(await page.eval(`document.querySelector('#contribute [data-copy=input]').textContent`), 'Copied');
+  await page.eval(`document.querySelector('#contribute').click()`);  // outside it
+  assert.equal(await page.eval(`document.querySelector('#contribute').open`), false);
+  assert.equal(await page.eval(`document.querySelectorAll('a[href*="how-to-contribute"]').length`), 1);  // only in the window
+});
+
 test('no page errors, and nothing from outside', () => {
   assert.deepEqual([...new Set(page.errors)], []);
   assert.deepEqual([...new Set(page.leaks)], []);

@@ -95,6 +95,13 @@ test('an upload started again elsewhere says so, and keeps the other one', async
   assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'TWO.ST']);
 });
 
+test('Contribute opens its window here too', async () => {
+  await page.eval(`[...document.querySelectorAll('a')].find(a => a.innerText.trim() === 'Contribute').click()`);
+  assert.equal(await page.eval(`document.querySelector('#contribute').open`), true);
+  await page.click('#contribute [data-close]');
+  assert.equal(await page.eval(`document.querySelector('#contribute').open`), false);
+});
+
 test('loads without errors, and nothing from outside', () => {
   assert.deepEqual([...new Set(page.errors)], []);
   assert.deepEqual(page.leaks, []);

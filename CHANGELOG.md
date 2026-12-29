@@ -9,6 +9,7 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 - Open a game to see its screens, whether it works on an ST and an STE, how to start it from the crackers' menu, its disks, and the other games on them.
 - Download all the disks of a game at once, into the folder you choose, while you look at other games.
 - **New** lists the latest homebrew.
+- **Contribute** opens a window that says how to send your own disk: with a form on GitHub, or by email.
 
 ### Changes
 - **The list has changed.** The disks are no longer the old database's. About 240 of its 1,421 disks are not in the new collection, nearly all because their games are on another disk that works better. The disks you have on your card stay as they are.
