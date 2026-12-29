@@ -137,6 +137,7 @@ test('names for the card', () => {
   assert.equal(Store.cardName('Automation 453 A'), 'Automation 453 A.st.rw');
   assert.equal(Store.cardName('Zork 1/2: Why?'), 'Zork 1-2- Why-.st.rw');
   assert.equal(Store.cardName(' .Dots. '), 'Dots.st.rw');
+  assert.equal(Store.cardName('Disk 1..2'), 'Disk 1.2.st.rw');
 });
 
 const real = join(ROOT, 'emu/content');

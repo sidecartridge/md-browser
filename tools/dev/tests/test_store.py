@@ -92,6 +92,14 @@ class Store(unittest.TestCase):
         self.assertEqual(len(mine.read_bytes()), self.disks[0][1])
         self.assertEqual(len(self.files()), 1)
 
+    def test_folder_with_that_name(self):
+        folder = self.path / "Disk 1.st.rw"
+        folder.mkdir()
+        self.assertTrue(self.ask()["exists"])
+        self.assertEqual(self.ask(replace=1)["error"], "")
+        self.assertIn("folder", self.dev.wait_download()["error"])
+        self.assertEqual([p.name for p in self.path.iterdir()], ["Disk 1.st.rw"])
+
     def test_file_that_appears_meanwhile(self):
         self.ask()
         (self.path / "Disk 1.st.rw").write_bytes(b"mine")
@@ -100,10 +108,10 @@ class Store(unittest.TestCase):
 
     def test_bad_requests(self):
         before = self.dev.get("download_status.cgi")["id"]
-        for change in ({"name": "../x.st"}, {"name": "a/b.st"}, {"name": "a:b.st"}, {"name": "a?.st"}, {"name": ""},
+        for change in ({"name": "../x.st"}, {"name": "a/b.st"}, {"name": "a..b.st"}, {"name": "a:b.st"}, {"name": "a?.st"}, {"name": ""},
                        {"name": " a.st"}, {"name": "a.st."}, {"name": "a\nb.st"}, {"name": "x" * 64}, {"name": None},
                        {"path": "/../x"}, {"path": "console/x"}, {"path": "/x?y=1"}, {"path": "/" + "x" * 250},
-                       {"path": "@evil.example/x"}, {"path": None}, {"size": 0}, {"size": None}, {"crc": "12"},
+                       {"path": "@evil.example/x"}, {"path": None}, {"size": 0}, {"size": "512abc"}, {"size": -1}, {"size": None}, {"crc": "12"},
                        {"crc": "GGGGGGGG"}, {"crc": None}, {"folder": "/.."}, {"folder": None}, {"folder": "/" + "f" * 254}):
             self.assertTrue(self.ask(**change).get("error"), change)
         self.assertEqual(self.dev.get("download_status.cgi")["id"], before)

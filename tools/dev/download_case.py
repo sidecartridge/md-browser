@@ -12,9 +12,11 @@ FILES = {"DISK.ST": bytes(range(256)) * 3280, "SMALL.TXT": b"hello\n", "EMPTY.BI
 
 
 class DownloadCase(unittest.TestCase):
+    device = {}  # options of emu.Device
+
     @classmethod
     def setUpClass(cls):
-        cls.dev = emu.Device(name=cls.__name__.lower()).start()
+        cls.dev = emu.Device(name=cls.__name__.lower(), **cls.device).start()
         cls.addClassCleanup(cls.dev.stop)
         www = cls.dev.dir / "www"
         www.mkdir()
