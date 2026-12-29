@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Store from '../../../rp/src/fs/store.js';
-import { dev, disksOf, file, games, open, page, text } from '../game_case.mjs';
+import { button, dev, disksOf, fail, file, games, open, page, text } from '../game_case.mjs';
 
 test('shows what the storage has, and nothing empty', async () => {
   const game = games.find(g => g.disks === 3 && g.pic !== null && g.txt !== null && g.publisher);
@@ -18,9 +18,28 @@ test('shows what the storage has, and nothing empty', async () => {
   const others = games.filter(g => g.set === game.set && g !== game).map(g => g.title).sort();
   assert.deepEqual((await page.eval(`[...document.querySelectorAll('.game-card strong')].map(e => e.textContent)`)).sort(), others);
   await page.shot(join(dev.dir, 'game.png'), true);
+  // What the tests found, by make_content.py's rule
+  const n = games.indexOf(game), fact = name => page.eval(`[...document.querySelectorAll('.game-facts div')].find(d => d.innerText.startsWith('${name}'))?.innerText.split('\\n').at(-1)`);
+  assert.deepEqual([await fact('Atari STE'), await fact('Atari ST\\n')], [n % 4 ? 'works' : 'does not work', n % 2 ? 'works, patched for the Multi-device' : 'works']);
+  assert.equal(await page.eval(`[...document.querySelectorAll('.game-disk')].findIndex(d => d.innerText.includes('the game is on this disk'))`), n % 2);
+  assert.equal(await page.eval(`document.activeElement.innerText`), game.title);
+  const marked = games.find(g => g.title.includes('<b>'));
+  await open(marked);
+  assert.deepEqual([await text('.game h2'), await page.eval(`document.querySelectorAll('.game b').length`)], [marked.title, 0]);
   const bare = games.find(g => g.pic === null && g.ply === null);
   await open(bare);
   assert.equal(await page.eval(`document.querySelector('.game-screens').getClientRects().length`), 0);
+});
+
+test('says that the list has changed under an open page', async () => {
+  const game = games.find(g => g.disks === 2);
+  await fail('html200&only=.SET');
+  await page.send('Page.navigate', { url: 'about:blank' });
+  await page.goto(`${dev.url}/browser_home.shtml#game=${Store.hex(game.id)}`);
+  await page.until(`document.querySelector('.game-disks')?.innerText.includes('The list of games has changed')`);
+  await fail('');
+  await button('Load it again');
+  await page.until(`document.querySelectorAll('.game-disk').length === 2`);
 });
 
 test('Back returns to the same place in the list', async () => {

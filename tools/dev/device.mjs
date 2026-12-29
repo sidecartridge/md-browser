@@ -13,6 +13,16 @@ const freePort = () => new Promise(done => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); });
 });
 
+// A child that outlives its suite would keep node waiting for it.
+async function end(proc, signal) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  const gone = new Promise(done => proc.once('exit', done));
+  proc.kill(signal);
+  const late = setTimeout(() => { console.log(`# ${proc.spawnargs[1]} had to be killed`); proc.kill('SIGKILL'); }, 5000);
+  await gone;
+  clearTimeout(late);
+}
+
 export async function startDevice(settings = {}) {
   const port = await freePort();
   const proc = spawn('python3', [join(DEV, 'emu.py'), '--port', port,
@@ -24,7 +34,7 @@ export async function startDevice(settings = {}) {
   });
   const field = name => text.match(new RegExp(`^${name}: +(.*)$`, 'm'))[1];
   // SIGINT, as Ctrl-C: emu.py then stops its Hatari.
-  return { url: `http://127.0.0.1:${port}`, sd: field('card'), dir: dirname(field('log')), stop: () => proc.kill('SIGINT') };
+  return { url: `http://127.0.0.1:${port}`, sd: field('card'), dir: dirname(field('log')), stop: () => end(proc, 'SIGINT') };
 }
 
 // tools/dev/content_server.py serving a folder; url for this computer, seen
@@ -33,5 +43,5 @@ export async function startContent(root) {
   const port = await freePort();
   const proc = spawn('python3', [join(DEV, 'content_server.py'), '--root', root, '--port', port], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((done, fail) => { proc.stdout.once('data', done); proc.on('exit', code => fail(new Error(`content_server.py ended (${code})`))); });
-  return { url: `http://127.0.0.1:${port}`, seen: `http://10.0.2.2:${port}`, stop: () => proc.kill() };
+  return { url: `http://127.0.0.1:${port}`, seen: `http://10.0.2.2:${port}`, stop: () => end(proc, 'SIGTERM') };
 }

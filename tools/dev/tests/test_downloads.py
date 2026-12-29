@@ -19,8 +19,8 @@ class Downloads(DownloadCase):
 
     def test_redirect_and_query(self):
         # The query is not part of the name, asked for directly or redirected
-        for page in ("SMALL.TXT?x=1", "_redirect/SMALL.TXT?x=1"):
-            self.download(page)
+        for page in ("SMALL.TXT?x=1", "_redirect/SMALL.TXT?x=1", "_redirect/SMALL.TXT?to=http://a/b", "_redirect/SMALL.TXT?host=1"):
+            self.assertEqual(self.download(page)["error"], "", page)
             self.assertEqual([p.name for p in self.path.iterdir()], ["SMALL.TXT"])
             (self.path / "SMALL.TXT").unlink()
 

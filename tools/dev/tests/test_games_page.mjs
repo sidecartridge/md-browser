@@ -18,7 +18,7 @@ before(async () => {
   dev = await startDevice({ HOST: `${store.seen}/v2` });
   page = await openPage({ hosts: { [new URL(store.seen).host]: store.url } });
 });
-after(async () => { await page?.close(); dev?.stop(); store?.stop(); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { await page?.close(); await dev?.stop(); await store?.stop(); rmSync(dir, { recursive: true, force: true }); });
 
 const open = async (hash = '') => {
   await page.send('Page.navigate', { url: 'about:blank' });
@@ -30,7 +30,9 @@ const titles = () => page.eval(`[...document.querySelectorAll('.game-card strong
 const type = text => page.type('.browser-search-field input', text);
 
 test('starts with the new homebrew, pictures drawn', async () => {
+  page.requests.length = 0;
   await open();
+  assert.equal(page.requests.filter(r => /CATALOG\.BIN/.test(r.url ?? r)).length, 1);
   assert.equal(await heading(), 'New homebrew');
   assert.equal((await titles()).length, 12);
   assert.equal(await page.eval(`(() => { const top = [...document.querySelectorAll('.game-card')].map(e => e.offsetTop); return top.filter(t => t === top[0]).length; })()`), 5);
@@ -76,6 +78,10 @@ test('a view opens from its address', async () => {
   await open('#find=pepper');
   assert.equal(await heading(), '“pepper”');
   assert.ok((await titles()).length > 0);
+  for (const odd of ['#find=100%', '#constructor', '#game=00000000']) {
+    await open(odd);
+    assert.equal(await heading(), odd === '#find=100%' ? '“100%”' : 'New homebrew', odd);
+  }
 });
 
 test('fits a phone', async () => {
@@ -100,6 +106,13 @@ test('says why the list is missing, and tries again', async () => {
   writeFileSync(join(console_, 'CATALOG.BIN'), catalog);
   await page.click('.games-failed button');
   await page.until(`document.querySelectorAll('.game-card').length > 0`);
+});
+
+test('a list of new games that never comes is not waited for', async () => {
+  await fetch(`${store.url}/_knobs?fail=stall&only=NEW.IDX`);
+  await open();
+  assert.equal(await heading(), 'A');
+  await fetch(`${store.url}/_knobs?fail=`);
 });
 
 test('without the list of new games it starts at the first letter', async () => {

@@ -68,7 +68,7 @@ class Store(unittest.TestCase):
 
     def test_server_failures(self):
         # A login page of a public Wi-Fi arrives as 200, and a chunked answer has no size
-        for how, message in (("html200", "as listed"), ("truncated", "abort"), ("404", "404")):
+        for how, message in (("html200", "as listed"), ("truncated", "too soon"), ("404", "404")):
             self.fail_with(how)
             self.ask()
             self.assertIn(message, self.dev.wait_download()["error"], how)

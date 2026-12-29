@@ -57,6 +57,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
     ws.send(JSON.stringify({ id: next, method, params }));
   });
 
+  const closed = new AbortController();  // ends what a server never answers
   async function answer({ requestId, request }) {
     const url = new URL(request.url);
     page.requests.push(request.url);
@@ -67,7 +68,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
         // With the origin the browser would give: some hosts only allow
         // pages to read an answer when it is there.
         const origin = request.headers.Origin || await page.eval('location.origin');
-        const got = await fetch(target + url.pathname + url.search, { headers: { Origin: origin } });
+        const got = await fetch(target + url.pathname + url.search, { headers: { Origin: origin }, signal: closed.signal });
         const headers = [...got.headers].filter(([n]) => !/^(content-length|connection|transfer-encoding)$/i.test(n))
           .map(([name, value]) => ({ name, value }));
         const body = Buffer.from(await got.arrayBuffer()).toString('base64');
@@ -149,6 +150,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
       writeFileSync(file, Buffer.from(data, 'base64'));
     },
     close: async () => {
+      closed.abort();
       ws.close();
       guard.kill();
       const gone = new Promise(done => proc.on('exit', done));

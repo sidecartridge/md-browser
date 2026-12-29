@@ -1,9 +1,10 @@
 // A game's disks, from the page to the emulated card.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { button, dev, disksOf, fail, games, open, page, states, until } from '../game_case.mjs';
+import Store from '../../../rp/src/fs/store.js';
+import { button, dev, disksOf, fail, games, knobs, open, page, states, until } from '../game_case.mjs';
 
 test('a set reaches the card, one disk after another', async () => {
   const game = games.find(g => g.disks === 3), disks = disksOf(game);
@@ -17,6 +18,24 @@ test('a set reaches the card, one disk after another', async () => {
   await until('done', 3);
   for (const { name, data } of disks) assert.ok(readFileSync(join(dev.sd, name)).equals(data), name);
   assert.deepEqual(readdirSync(dev.sd).filter(n => /\.(downloading|old)$/.test(n)), []);
+});
+
+test('a game left and opened again keeps showing its download', async () => {
+  const game = games.find(g => g.disks === 2);
+  await knobs('latency=700');
+  await page.send('Page.navigate', { url: 'about:blank' });
+  await page.goto(`${dev.url}/browser_home.shtml#game=${Store.hex(game.id)}`);
+  await page.until(`!!document.querySelector('.game')`);
+  await page.eval(`location.hash = 'A'`);
+  await page.until(`!document.querySelector('.game')`);
+  await page.eval(`location.hash = 'game=${Store.hex(game.id)}'`);
+  await page.until(`document.querySelectorAll('.game-disk').length === 2`);
+  await button('Download the 2 disks to the card');
+  await new Promise(done => setTimeout(done, 1500));
+  assert.equal((await states()).filter(Boolean).length, 2);
+  await knobs('latency=0');
+  await until('done', 2);
+  for (const { name } of disksOf(game)) rmSync(join(dev.sd, name));
 });
 
 test('a file already there is kept until the user says so', async () => {
