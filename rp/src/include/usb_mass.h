@@ -39,6 +39,9 @@
 bool usb_mass_init(void);
 bool usb_mass_start(void);
 bool usb_mass_get_mounted(void);
+// Call right after every tud_task(): writes the chunk the host just sent and
+// reads ahead the next one, while USB transfers in the background.
+void usb_mass_poll(void);
 void usb_cdc_task(void);
 
 #endif  // USB_MASS_H

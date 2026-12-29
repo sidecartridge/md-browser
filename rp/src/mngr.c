@@ -419,6 +419,11 @@ int mngr_init() {
         copy_is_active() || unzip_job_is_active() || stx_job_is_active()) {
       wait_ms = 1;
     }
+    if (usbInitialized) {
+      // Each pass moves one chunk of the USB drive: any wait makes it slow, and
+      // macOS gives up mounting a card after 20 seconds
+      wait_ms = 0;
+    }
 #if PICO_CYW43_ARCH_POLL
     network_safePoll();
     cyw43_arch_wait_for_work_until(make_timeout_time_ms(wait_ms));
@@ -449,6 +454,7 @@ int mngr_init() {
 
     if (usbInitialized) {
       tud_task();  // tinyusb device task
+      usb_mass_poll();
     }
 
     if (usbCablePresent() && (!usbInitialized)) {

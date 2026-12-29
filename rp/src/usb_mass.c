@@ -10,51 +10,268 @@
 
 static DWORD sz_drv;
 static DWORD sz_sect = 0;
-
-/* Definitions of physical drive number for each drive */
-#define DEV_RAM 0 /* Example: Map Ramdisk to physical drive 0 */
-#define DEV_MMC 1 /* Example: Map MMC/SD card to physical drive 1 */
-#define DEV_USB 2 /* Example: Map USB MSD to physical drive 2 */
-
-static BYTE physDrvNum = DEV_RAM;
+static BYTE msc_sector_buf[FF_MAX_SS];
 
 static bool ejected = false;
 static bool mounted = false;
 
-bool __not_in_flash_func(usb_mass_get_mounted)(void) { return mounted; }
+// SCSI SYNCHRONIZE CACHE (10); TinyUSB has no name for it.
+#define USB_MASS_SCSI_SYNCHRONIZE_CACHE 0x35
 
-bool __not_in_flash_func(usb_mass_init)() {
-  DPRINTF("TUD_OPT_HIGH_SPEED: %s\n", TUD_OPT_HIGH_SPEED ? "true" : "false");
+// One chunk buffer lets the SD card work while USB moves the previous or next
+// chunk: usb_mass_poll() runs from the main loop while the USB interrupt
+// streams packets. Reads fill it ahead with the next sequential chunk; writes
+// park a chunk in it and return at once, so the card write overlaps the
+// reception of the next one. Only one use at a time: a write discards any
+// read-ahead, and every callback finishes a parked write first so the host
+// always reads back what it wrote.
+typedef enum {
+  CHUNK_EMPTY,
+  CHUNK_READ_AHEAD,
+  CHUNK_WRITE_PENDING,
+} chunk_state_t;
+
+static uint8_t chunk_buf[CFG_TUD_MSC_EP_BUFSIZE] __attribute__((aligned(4)));
+static chunk_state_t chunk_state = CHUNK_EMPTY;
+static uint32_t chunk_lba;
+static uint32_t chunk_sectors;
+static bool read_ahead_wanted = false;
+static uint32_t read_ahead_lba;
+// A parked write that failed was already acknowledged to the host, so the
+// failure can only be reported later. From then on every write and cache sync
+// fails until the device is connected again, so the host cannot carry on as if
+// the data had been stored.
+static bool write_failed = false;
+
+static bool usb_mass_range_valid(uint32_t lba, uint32_t offset,
+                                 uint32_t bufsize) {
+  if (sz_sect == 0) return false;
+
+  uint64_t start_lba = (uint64_t)lba + (offset / sz_sect);
+  uint64_t sectors_touched =
+      ((uint64_t)(offset % sz_sect) + bufsize + sz_sect - 1) / sz_sect;
+
+  return sectors_touched == 0 || (start_lba + sectors_touched) <= sz_drv;
+}
+
+// Whole sectors of a chunk that fits the chunk buffer.
+static bool usb_mass_chunk_aligned(uint32_t offset, uint32_t bufsize) {
+  return (offset % sz_sect) == 0 && (bufsize % sz_sect) == 0 &&
+         bufsize <= sizeof(chunk_buf);
+}
+
+// Write the parked chunk, if any. Returns false once a parked write has failed.
+static bool usb_mass_flush(void) {
+  if (chunk_state == CHUNK_WRITE_PENDING) {
+    chunk_state = CHUNK_EMPTY;
+    if (disk_write(0, chunk_buf, chunk_lba, chunk_sectors) != RES_OK) {
+      DPRINTF("ERROR: deferred write of %lu sectors at %lu failed\n",
+              (unsigned long)chunk_sectors, (unsigned long)chunk_lba);
+      write_failed = true;
+    }
+  }
+  return !write_failed;
+}
+
+void usb_mass_poll(void) {
+  usb_mass_flush();
+  if (!read_ahead_wanted) return;
+  read_ahead_wanted = false;
+  if (read_ahead_lba >= sz_drv) return;
+
+  uint32_t sectors = sizeof(chunk_buf) / sz_sect;
+  if (sectors > sz_drv - read_ahead_lba) sectors = sz_drv - read_ahead_lba;
+  if (disk_read(0, chunk_buf, read_ahead_lba, sectors) == RES_OK) {
+    chunk_state = CHUNK_READ_AHEAD;
+    chunk_lba = read_ahead_lba;
+    chunk_sectors = sectors;
+  }
+}
+
+static int32_t usb_mass_read_chunked(uint8_t lun, uint32_t lba, uint32_t offset,
+                                     void *buffer, uint32_t bufsize) {
+  if (bufsize == 0) return 0;
+  if (!usb_mass_range_valid(lba, offset, bufsize)) {
+    tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0x00);
+    return -1;
+  }
+
+  usb_mass_flush();
+
+  if (usb_mass_chunk_aligned(offset, bufsize)) {
+    uint32_t first = lba + (offset / sz_sect);
+    uint32_t sectors = bufsize / sz_sect;
+    // Only a full chunk hints at a sequential stream worth reading ahead.
+    read_ahead_wanted = (bufsize == sizeof(chunk_buf));
+    read_ahead_lba = first + sectors;
+    if (chunk_state == CHUNK_READ_AHEAD && chunk_lba == first &&
+        sectors <= chunk_sectors) {
+      memcpy(buffer, chunk_buf, bufsize);
+      chunk_state = CHUNK_EMPTY;
+      return (int32_t)bufsize;
+    }
+  }
+
+  uint32_t current_lba = lba + (offset / sz_sect);
+  uint32_t sector_offset = offset % sz_sect;
+  uint32_t remaining = bufsize;
+  uint8_t *dst = (uint8_t *)buffer;
+  DRESULT res;
+
+  if (sector_offset != 0) {
+    uint32_t chunk =
+        remaining < (sz_sect - sector_offset) ? remaining : (sz_sect - sector_offset);
+    res = disk_read(0, msc_sector_buf, current_lba, 1);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x11, 0x00);
+      return -1;
+    }
+
+    memcpy(dst, msc_sector_buf + sector_offset, chunk);
+    dst += chunk;
+    remaining -= chunk;
+    current_lba++;
+  }
+
+  if (remaining >= sz_sect) {
+    uint32_t full_sectors = remaining / sz_sect;
+    res = disk_read(0, dst, current_lba, full_sectors);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x11, 0x00);
+      return -1;
+    }
+
+    uint32_t bytes_read = full_sectors * sz_sect;
+    dst += bytes_read;
+    remaining -= bytes_read;
+    current_lba += full_sectors;
+  }
+
+  if (remaining > 0) {
+    res = disk_read(0, msc_sector_buf, current_lba, 1);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x11, 0x00);
+      return -1;
+    }
+
+    memcpy(dst, msc_sector_buf, remaining);
+  }
+
+  return (int32_t)bufsize;
+}
+
+static int32_t usb_mass_write_chunked(uint8_t lun, uint32_t lba,
+                                      uint32_t offset, uint8_t *buffer,
+                                      uint32_t bufsize) {
+  if (bufsize == 0) return 0;
+  if (!usb_mass_range_valid(lba, offset, bufsize)) {
+    tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0x00);
+    return -1;
+  }
+
+  if (!usb_mass_flush()) {
+    tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+    return -1;
+  }
+  chunk_state = CHUNK_EMPTY;
+  read_ahead_wanted = false;
+
+  if (usb_mass_chunk_aligned(offset, bufsize)) {
+    // TinyUSB reuses its buffer for the next chunk as soon as this returns.
+    memcpy(chunk_buf, buffer, bufsize);
+    chunk_state = CHUNK_WRITE_PENDING;
+    chunk_lba = lba + (offset / sz_sect);
+    chunk_sectors = bufsize / sz_sect;
+    return (int32_t)bufsize;
+  }
+
+  uint32_t current_lba = lba + (offset / sz_sect);
+  uint32_t sector_offset = offset % sz_sect;
+  uint32_t remaining = bufsize;
+  uint8_t *src = buffer;
+  DRESULT res;
+
+  if (sector_offset != 0) {
+    uint32_t chunk =
+        remaining < (sz_sect - sector_offset) ? remaining : (sz_sect - sector_offset);
+    res = disk_read(0, msc_sector_buf, current_lba, 1);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+      return -1;
+    }
+
+    memcpy(msc_sector_buf + sector_offset, src, chunk);
+    res = disk_write(0, msc_sector_buf, current_lba, 1);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+      return -1;
+    }
+
+    src += chunk;
+    remaining -= chunk;
+    current_lba++;
+  }
+
+  if (remaining >= sz_sect) {
+    uint32_t full_sectors = remaining / sz_sect;
+    res = disk_write(0, src, current_lba, full_sectors);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+      return -1;
+    }
+
+    uint32_t bytes_written = full_sectors * sz_sect;
+    src += bytes_written;
+    remaining -= bytes_written;
+    current_lba += full_sectors;
+  }
+
+  if (remaining > 0) {
+    res = disk_read(0, msc_sector_buf, current_lba, 1);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+      return -1;
+    }
+
+    memcpy(msc_sector_buf, src, remaining);
+    res = disk_write(0, msc_sector_buf, current_lba, 1);
+    if (res != RES_OK) {
+      tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+      return -1;
+    }
+  }
+
+  return (int32_t)bufsize;
+}
+
+bool usb_mass_get_mounted(void) { return mounted && !ejected; }
+
+bool usb_mass_init() {
+  DPRINTF("CFG_TUD_MAX_SPEED: %d\n", CFG_TUD_MAX_SPEED);
   return usb_mass_start();
 }
 
-bool __not_in_flash_func(usb_mass_start)(void) {
+bool usb_mass_start(void) {
   // Init USB
   DPRINTF("Init USB\n");
   ejected = false;
+  mounted = false;
+  chunk_state = CHUNK_EMPTY;
+  read_ahead_wanted = false;
+  write_failed = false;
   // init device stack on configured roothub port
-  tud_init(BOARD_TUD_RHPORT);
+  bool ok = tud_init(BOARD_TUD_RHPORT);
+  if (!ok) {
+    DPRINTF("ERROR: TinyUSB init failed\n");
+    return false;
+  }
 
   // Turn on the LED
 #ifdef BLINK_H
   blink_on();
 #endif
-  // Loop while the USB is connected and the VBUS is high
-  // Exit when the VBUS is low and reset the device
-  //   while (cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN)) {
-  //     tud_task();  // tinyusb device task
-  //     cdc_task();
-  //   }
-  // On RP2040 (hardware-specific example)
-  //   tud_disconnect();
 
-  // irq_set_enabled(USBCTRL_IRQ, false);
-  // // Reset the USB controller
-  // reset_block(RESETS_RESET_USBCTRL_BITS);
-  // // Deassert the reset to re-enable the USB controller
-  // unreset_block_wait(RESETS_RESET_USBCTRL_BITS);
-  //   return (cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN));
-  return true;
+  return ok;
 }
 
 //--------------------------------------------------------------------+
@@ -62,13 +279,14 @@ bool __not_in_flash_func(usb_mass_start)(void) {
 //--------------------------------------------------------------------+
 
 // Invoked when device is mounted
-void __not_in_flash_func(tud_mount_cb)(void) {
+void tud_mount_cb(void) {
   DPRINTF("Device mounted\n");
   mounted = true;
+  write_failed = false;
 }
 
 // Invoked when device is unmounted
-void __not_in_flash_func(tud_umount_cb)(void) {
+void tud_umount_cb(void) {
   DPRINTF("Device unmounted\n");
   mounted = false;
 }
@@ -76,7 +294,7 @@ void __not_in_flash_func(tud_umount_cb)(void) {
 // Invoked when usb bus is suspended
 // remote_wakeup_en : if host allow us  to perform remote wakeup
 // Within 7ms, device must draw an average of current less than 2.5 mA from bus
-void __not_in_flash_func(tud_suspend_cb)(bool remote_wakeup_en) {
+void tud_suspend_cb(bool remote_wakeup_en) {
   (void)remote_wakeup_en;
   DPRINTF("Device suspended\n");
   mounted = false;
@@ -84,7 +302,7 @@ void __not_in_flash_func(tud_suspend_cb)(bool remote_wakeup_en) {
 }
 
 // Invoked when usb bus is resumed
-void __not_in_flash_func(tud_resume_cb)(void) {
+void tud_resume_cb(void) {
   DPRINTF("Device resumed\n");
   mounted = true;
   //  blink_interval_ms = BLINK_MOUNTED;
@@ -93,9 +311,8 @@ void __not_in_flash_func(tud_resume_cb)(void) {
 // Invoked when received SCSI_CMD_INQUIRY
 // Application fill vendor id, product id and revision with string up to 8, 16,
 // 4 characters respectively
-void __not_in_flash_func(tud_msc_inquiry_cb)(uint8_t lun, uint8_t vendor_id[8],
-                                             uint8_t product_id[16],
-                                             uint8_t product_rev[4]) {
+void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8],
+                        uint8_t product_id[16], uint8_t product_rev[4]) {
   (void)lun;
 
   const char vid[] = "SidecarT";
@@ -111,7 +328,7 @@ void __not_in_flash_func(tud_msc_inquiry_cb)(uint8_t lun, uint8_t vendor_id[8],
 
 // Invoked when received Test Unit Ready command.
 // return true allowing host to read/write this LUN e.g SD card inserted
-bool __not_in_flash_func(tud_msc_test_unit_ready_cb)(uint8_t lun) {
+bool tud_msc_test_unit_ready_cb(uint8_t lun) {
   (void)lun;
 
   // RAM disk is ready until ejected
@@ -133,7 +350,7 @@ void __not_in_flash_func(tud_msc_capacity_cb)(uint8_t lun,
   (void)lun;
 
   DPRINTF("Capacity\n");
-  BYTE pdrv = physDrvNum;
+  BYTE pdrv = 0;
   DRESULT dr = disk_ioctl(pdrv, GET_SECTOR_COUNT, &sz_drv);
   if (dr != RES_OK) {
     DPRINTF("disk_ioctl GET_SECTOR_COUNT failed: %d\n", dr);
@@ -170,9 +387,14 @@ bool __not_in_flash_func(tud_msc_start_stop_cb)(uint8_t lun,
     if (start) {
       // load disk storage
       DPRINTF("LOAD DISK STORAGE\n");
+      ejected = false;
     } else {
       // unload disk storage
       DPRINTF("UNLOAD DISK STORAGE\n");
+      if (!usb_mass_flush()) {
+        tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+        return false;
+      }
       ejected = true;
     }
   }
@@ -182,54 +404,26 @@ bool __not_in_flash_func(tud_msc_start_stop_cb)(uint8_t lun,
 
 // Callback invoked when received READ10 command.
 // Copy disk's data to buffer (up to bufsize) and return number of copied bytes.
-int32_t __not_in_flash_func(tud_msc_read10_cb)(uint8_t lun, uint32_t lba,
-                                               uint32_t offset, void *buffer,
-                                               uint32_t bufsize) {
-  (void)lun;
-
-  if (offset != 0) return -1;
-  if (bufsize != sz_sect) return -1;
-  if (lba >= sz_drv) return -1;
-
-  // DPRINTF("Read10 LBA %lu, bufsize %lu, offset %lu\n", lba, bufsize, offset);
-
-  BYTE pdrv = physDrvNum;
-  DRESULT res = disk_read(pdrv, buffer, lba, 1);
-
-  if (res != RES_OK) return res;
-
-  return (int32_t)bufsize;
+int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
+                          void *buffer, uint32_t bufsize) {
+  return usb_mass_read_chunked(lun, lba, offset, buffer, bufsize);
 }
 
-bool __not_in_flash_func(tud_msc_is_writable_cb)(uint8_t lun) {
+bool tud_msc_is_writable_cb(uint8_t lun) {
   (void)lun;
   return !USBDRIVE_READ_ONLY;
 }
 
-int32_t __not_in_flash_func(tud_msc_write10_cb)(uint8_t lun, uint32_t lba,
-                                                uint32_t offset,
-                                                uint8_t *buffer,
-                                                uint32_t bufsize) {
-  (void)lun;
-
-  if (offset != 0) return -1;
-  if (bufsize != sz_sect) return -1;
-  if (lba >= sz_drv) return -1;
-
-  //   DPRINTF("Write10 LBA %lu, Offset %lu, Size %lu\n", lba, offset, bufsize);
-  BYTE pdrv = physDrvNum;
-  DRESULT res = disk_write(pdrv, buffer, lba, 1);
-  if (res != RES_OK) return res;
-
-  return (int32_t)bufsize;
+int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset,
+                           uint8_t *buffer, uint32_t bufsize) {
+  return usb_mass_write_chunked(lun, lba, offset, buffer, bufsize);
 }
 
 // Callback invoked when received an SCSI command not in built-in list below
 // - READ_CAPACITY10, READ_FORMAT_CAPACITY, INQUIRY, MODE_SENSE6, REQUEST_SENSE
 // - READ10 and WRITE10 has their own callbacks
-int32_t __not_in_flash_func(tud_msc_scsi_cb)(uint8_t lun,
-                                             uint8_t const scsi_cmd[16],
-                                             void *buffer, uint16_t bufsize) {
+int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer,
+                        uint16_t bufsize) {
   // read10 & write10 has their own callback and MUST not be handled here
 
   DPRINTF("SCSI Cmd %02X\n", scsi_cmd[0]);
@@ -244,6 +438,14 @@ int32_t __not_in_flash_func(tud_msc_scsi_cb)(uint8_t lun,
     case SCSI_CMD_PREVENT_ALLOW_MEDIUM_REMOVAL:
       // Host is about to read/write etc ... better not to disconnect disk
       resplen = 0;
+      break;
+    case USB_MASS_SCSI_SYNCHRONIZE_CACHE:
+      if (usb_mass_flush()) {
+        resplen = 0;
+      } else {
+        tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, 0x0C, 0x00);
+        resplen = -1;
+      }
       break;
     default:
       // Set Sense = Invalid Command Operation
