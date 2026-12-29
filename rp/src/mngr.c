@@ -438,13 +438,7 @@ int mngr_init() {
     if (!usbCablePresent() && usbInitialized) {
       // Disconnect the USB mass storage
       DPRINTF("Disconnecting the USB mass storage...\n");
-      tud_disconnect();
-
-      irq_set_enabled(USBCTRL_IRQ, false);
-      // Reset the USB controller
-      reset_block(RESETS_RESET_USBCTRL_BITS);
-      // Deassert the reset to re-enable the USB controller
-      unreset_block_wait(RESETS_RESET_USBCTRL_BITS);
+      usb_mass_stop();
 
       usbInitialized = false;
       display_mngr_usb_change_status(false);
