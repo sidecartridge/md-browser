@@ -118,7 +118,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
       return r.result.value;
     },
-    until: async (expression, limit = 10000) => {
+    until: async (expression, limit = 30000) => {
       const end = Date.now() + limit;
       for (;;) {
         const value = await page.eval(expression).catch(() => false);

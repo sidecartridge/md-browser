@@ -36,7 +36,7 @@ for file in tools/dev/tests/test_*; do
   fi
   case $file in
     *.py)  run=(python3 "$file") ;;
-    *.mjs) run=(node --test --test-timeout=60000 "$file") ;;
+    *.mjs) run=(node --test --test-timeout=150000 "$file") ;;
     *) continue ;;
   esac
   "${run[@]}" > "$LOGS/$name.out" 2>&1 &

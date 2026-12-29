@@ -64,8 +64,11 @@ class Downloads(unittest.TestCase):
         self.assertEqual((self.path / "SMALL.TXT").read_bytes(), FILES["SMALL.TXT"])
 
     def test_redirect_and_query(self):
-        self.download("_redirect/SMALL.TXT?x=1")
-        self.assertEqual([p.name for p in self.path.iterdir()], ["SMALL.TXT"])
+        # The query is not part of the name, asked for directly or redirected
+        for page in ("SMALL.TXT?x=1", "_redirect/SMALL.TXT?x=1"):
+            self.download(page)
+            self.assertEqual([p.name for p in self.path.iterdir()], ["SMALL.TXT"])
+            (self.path / "SMALL.TXT").unlink()
 
     def test_https(self):
         self.assertEqual(self.download("DISK.ST", base=self.tls["sha256"])["error"], "")
