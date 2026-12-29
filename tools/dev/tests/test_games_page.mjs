@@ -142,7 +142,8 @@ test('fits a phone', async () => {
 });
 
 test('says why the list is missing, and tries again', async () => {
-  const console_ = join(dir, 'v2/console'), says = text => page.until(`document.querySelector('.games-failed').innerText.includes(${JSON.stringify(text)})`, 15000);
+  // Hidden, its innerText has all the messages
+  const console_ = join(dir, 'v2/console'), says = text => page.until(`document.querySelector('.games-failed').getClientRects().length && document.querySelector('.games-failed').innerText.includes(${JSON.stringify(text)})`, 15000);
   const catalog = readFileSync(join(console_, 'CATALOG.BIN')), newer = Buffer.from(catalog);
   renameSync(console_, console_ + '.away');
   await open();
