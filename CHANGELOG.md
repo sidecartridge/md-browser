@@ -20,6 +20,7 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 ### Fixes
 - A download that fails no longer deletes or damages a file with the same name on the card, and a download cut half way is no longer reported as complete.
 - An upload that fails or is cancelled no longer costs you the file with the same name on the card, and leaves no half file. Cancel now ends the file being uploaded, not the first of the list.
+- The pages open faster: the browser waited about two seconds for files it already had.
 - A pause of more than two seconds in the Wi-Fi no longer ends an upload: the Multi-device now waits 20 seconds.
 - File names that are too long are refused, instead of being cut to a name that another file may have.
 - A failed download says why.

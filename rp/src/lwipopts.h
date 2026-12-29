@@ -156,7 +156,9 @@
 #define LWIP_HTTPD_SSI_MULTIPART 1
 #define LWIP_HTTPD_DYNAMIC_HEADERS 0
 #define LWIP_HTTPD_SUPPORT_POST 1
-#define LWIP_HTTPD_SUPPORT_11_KEEPALIVE 1
+// Off: no answer says its length, so a browser only knows that a file has ended
+// when httpd closes. With it on, that was at the time limit below.
+#define LWIP_HTTPD_SUPPORT_11_KEEPALIVE 0
 #define LWIP_HTTPD_FILE_STATE 1
 #define LWIP_HTTPD_FS_ASYNC_READ 1
 #define HTTPD_POLL_INTERVAL 1

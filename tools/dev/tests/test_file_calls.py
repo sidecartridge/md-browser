@@ -2,6 +2,7 @@
 saving a file to the browser, STX, and cancelling."""
 import base64
 import os
+import socket
 import stat
 import struct
 import sys
@@ -110,6 +111,17 @@ class FileCalls(FileCase):
             end = self.wait(status, want=("cancelled", "completed"))
             # A small job can finish before it hears: then it must be whole
             self.assertEqual(made.exists(), end == "completed", start)
+
+    def test_answers_end(self):
+        # As browsers ask. No answer says its length: it ends when the server
+        # closes, and a page is blank until its scripts have ended
+        for name in ("browser_home.shtml", "store.js", "contribute.js", "styles.css", "favicon.png", "folder.cgi?folder=/"):
+            with socket.create_connection(("127.0.0.1", self.dev.port), timeout=30) as s:
+                s.sendall(f"GET /{name} HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n".encode())
+                start = time.monotonic()
+                while s.recv(65536):
+                    pass
+            self.assertLess(time.monotonic() - start, 1, name)
 
     def test_return_to_booster(self):
         with Device(name="booster") as dev:  # its own: it does not come back
