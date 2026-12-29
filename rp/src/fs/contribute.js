@@ -9,7 +9,7 @@ function openContribute() {
     'Author:',
     'Category: (HOMEBREW_GAMES, AI_GAMES, GAMES, DEMOS, INTROS, MUSIC or GRAPHICS)',
     'Computer: (ST and STE, ST only, STE only, TT or Falcon)',
-    'Description: (one line, optional)',
+    'Description: (one or two sentences, in one line)',
     'Notes: (how to start it, memory, disk 1 of 2, optional)',
     '',
     'I made these disks, or I have the author\'s permission to publish them in the public database and in SidecarTridge apps.',
