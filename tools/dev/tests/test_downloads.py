@@ -24,6 +24,16 @@ class Downloads(DownloadCase):
             self.assertEqual([p.name for p in self.path.iterdir()], ["SMALL.TXT"])
             (self.path / "SMALL.TXT").unlink()
 
+    def test_long_addresses(self):
+        # GitHub sends a release file's request on to one of about 950
+        # characters. The page's own request can carry a shorter one.
+        for page in ("_redirect/SMALL.TXT?pad=1500", "SMALL.TXT?sig=" + "a/b" * 200):
+            self.assertEqual(self.download(page)["error"], "", page[:40])
+            self.assertEqual({p.name: p.read_bytes() for p in self.path.iterdir()}, {"SMALL.TXT": FILES["SMALL.TXT"]})
+            (self.path / "SMALL.TXT").unlink()
+        self.assertNotEqual(self.download("_redirect/SMALL.TXT?pad=2100")["error"], "")
+        self.assertEqual(list(self.path.iterdir()), [])
+
     def test_https(self):
         self.assertEqual(self.download("DISK.ST", base=self.tls["sha256"])["error"], "")
         self.assertEqual((self.path / "DISK.ST").read_bytes(), FILES["DISK.ST"])
