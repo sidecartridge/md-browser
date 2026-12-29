@@ -95,6 +95,16 @@ test('an upload started again elsewhere says so, and keeps the other one', async
   assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'TWO.ST']);
 });
 
+test('an upload whose last answer is lost does not say that it failed', async () => {
+  await page.eval(`(() => { const real = window.fetch; window.fetch = async (url, ...more) => {
+    const answer = await real(url, ...more);
+    if (String(url).startsWith('/upload_end')) { window.fetch = real; throw new TypeError('Failed to fetch'); }
+    return answer; }; })()`);
+  await upload([['SIX.ST', 100]]);
+  await page.until(`document.body.innerText.includes('The connection was lost at the end of SIX.ST: look whether it is on the card.')`);
+  assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'SIX.ST', 'TWO.ST']);
+});
+
 test('Contribute opens its window here too', async () => {
   await page.eval(`[...document.querySelectorAll('a')].find(a => a.innerText.trim() === 'Contribute').click()`);
   assert.equal(await page.eval(`document.querySelector('#contribute').open`), true);

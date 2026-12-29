@@ -44,7 +44,7 @@ Click **Floppy DB** in the web interface to find games and download their disks 
 * **New:** the latest homebrew.
 * **0–9, A to Z:** all the games by title.
 * **Search box:** a title, a publisher or a disk, such as `Automation 453`.
-* **Crews:** Automation, D-Bug, Medway Boys and the others, or homebrew, with how many games each has. Choose one to see only its games, by collection number, also with a letter or a search. **All** shows every crew again.
+* **Crews:** Automation, D-Bug, Medway Boys and the others, or homebrew, with how many games each has. Choose one to see only its games, by collection number. It also works together with a letter or a search, and **All** leaves the crew.
 
 Click a game to see its screens, its crew and collection number, its description when it has one, whether it works on an ST and an STE, how to start it from the disk's menu, its disks, and the other games on them.
 

@@ -466,9 +466,11 @@
             await call('end', `&size=${file.size}`);
           } catch (e) {
             if (this.uploads === uploads) {
-              // No answer to the last step: the file may be in its place already
-              const kept = started && !(ending && e instanceof TypeError) ? ' If the card had a file with that name, it is still there.' : '';
-              this.showBanner(`${file.name} was not uploaded: ${e.message}.${kept}`, 'error');
+              const kept = started ? ' If the card had a file with that name, it is still there.' : '';
+              // No answer to the last step (an answer of the device is a plain Error)
+              const lost = ending && e.name !== 'Error';
+              this.showBanner(lost ? `The connection was lost at the end of ${file.name}: look whether it is on the card.`
+                : `${file.name} was not uploaded: ${e.message}.${kept}`, 'error');
               this.uploading = false;
             }
             // Nothing of this file stays on the card, and one that had its name is as it was
