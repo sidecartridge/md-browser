@@ -1384,6 +1384,47 @@ th.sorted {
   color: #b6c0cc;
 }
 
+.games-crews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+}
+
+.games-crew {
+  padding: 0.25rem 0.65rem;
+  border: 1px solid #dbe3ec;
+  border-radius: 999px;
+  color: #1f2937;
+  font-size: 0.88rem;
+  text-decoration: none;
+}
+
+.games-crew small {
+  opacity: 0.75;
+}
+
+.games-crew:hover {
+  background: #e8f5ea;
+}
+
+.games-crew.is-active {
+  background: #0f6d2f;
+  border-color: #0f6d2f;
+  color: #fff;
+}
+
+.games-crew.is-disabled {
+  background: none;
+  color: #8793a1;
+}
+
+.games-more {
+  display: block;
+  margin: 1.5rem auto 0;
+}
+
+.games-crew:focus-visible,
 .games-letter:focus-visible,
 .game-card:focus-visible {
   outline: 3px solid #1ea34a;

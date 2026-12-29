@@ -52,6 +52,13 @@ const Store = (() => {
     };
   }
 
+  // "Automation 453" is crew and collection number. The disk's part can follow:
+  // "Automation 500 LB", "Automation 69 3". Homebrew has no number.
+  function splitDisk(disk) {
+    const [, crew, number = ''] = /^(.*?)(?: (\d.*))?$/.exec(disk);
+    return { crew, number };
+  }
+
   // One letter's games; entry is the letter's in parseCatalog().letters
   function parseIndex(buffer, entry) {
     const f = open(buffer, 'MDCI', 2, entry.size, entry.crc);
@@ -64,7 +71,7 @@ const Store = (() => {
       return {
         id: f.u32(at), letter: entry.letter,
         title: f.text(at + 4, 40), publisher: f.text(at + 44, 24), year: f.u16(at + 88),
-        disk: f.text(at + 68, 19), diskNumber: f.bytes[at + 87], disks: f.bytes[at + 90],
+        disk: f.text(at + 68, 19), ...splitDisk(f.text(at + 68, 19)), diskNumber: f.bytes[at + 87], disks: f.bytes[at + 90],
         st: f.bytes[at + 96], ste: f.bytes[at + 97], ram: f.bytes[at + 98] * 512,
         set: f.u32(at + 100), setCrc: f.u32(at + 124),
         pic: flags & 8 ? f.u32(at + 104) : null,
@@ -192,8 +199,18 @@ const Store = (() => {
     return ranked.flat();
   }
 
+  // The crews with how many of these games each has, the largest first
+  function crews(games) {
+    const count = {};
+    for (const { crew } of games) count[crew] = (count[crew] || 0) + 1;
+    return Object.entries(count).map(([name, games]) => ({ name, games })).sort((a, b) => b.games - a.games || (a.name < b.name ? -1 : 1));
+  }
+
+  // One crew's games by collection number, as they came out
+  const byNumber = games => games.toSorted((a, b) => a.number.localeCompare(b.number, 'en', { numeric: true }));
+
   return {
-    LETTERS, StoreError, limits, crc32, hex, cardName, search, load, read,
+    LETTERS, StoreError, limits, crc32, hex, cardName, search, load, read, splitDisk, crews, byNumber,
     parseCatalog, parseIndex, parsePicture, parseText, parseSet, parseNew,
     picturePath: game => sharded('GAME', game.id, 'PIC'),
     playPath: game => sharded('GAME', game.id, 'PLY'),

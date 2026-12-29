@@ -95,7 +95,7 @@ test('reads all the files of every game', async () => {
     }
     if (game.txt !== null) {
       const t = await Store.read(BASE + Store.textPath(game), b => Store.parseText(b, game.txt));
-      assert.match(t.steps, /^Open MENU\.PRG on the desktop, press \d, then Space\.$/);
+      assert.match(t.steps || t.description, t.steps ? /^Open MENU\.PRG on the desktop, press \d, then Space\.$/ : /^A made-up game .* <words>\.$/);
     }
     const disks = await Store.read(BASE + Store.setPath(game), b => Store.parseSet(b, game.set, game.disks, game.setCrc));
     assert.equal(disks.length, game.disks);
@@ -164,6 +164,16 @@ test('search', async () => {
   assert.deepEqual(found('image mega'), ['Xenon 2: Megablast']);
   assert.deepEqual(found('enon'), []);
   assert.deepEqual(found(' - '), []);
+});
+
+test('crew and collection number', () => {
+  for (const [disk, crew, number] of [['Automation 453', 'Automation', '453'], ['Automation 69 3', 'Automation', '69 3'], ['Automation 500 LB', 'Automation', '500 LB'],
+    ['Automation 500 E2', 'Automation', '500 E2'], ['Adrenalin PD 12', 'Adrenalin PD', '12'], ['D-Bug 68', 'D-Bug', '68'], ['Homebrew', 'Homebrew', '']]) {
+    assert.deepEqual(Store.splitDisk(disk), { crew, number }, disk);
+  }
+  const games = ['D-Bug 10', 'D-Bug 9', 'Automation 1', 'D-Bug 9 B'].map(Store.splitDisk);
+  assert.deepEqual(Store.crews(games), [{ name: 'D-Bug', games: 3 }, { name: 'Automation', games: 1 }]);
+  assert.deepEqual(Store.byNumber(games.filter(g => g.crew === 'D-Bug')).map(g => g.number), ['9', '9 B', '10']);
 });
 
 test('names for the card', () => {

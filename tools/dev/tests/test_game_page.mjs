@@ -23,6 +23,14 @@ test('shows what the storage has, and nothing empty', async () => {
   assert.deepEqual([await fact('Atari STE'), await fact('Atari ST\\n')], [n % 4 ? 'works' : 'does not work', n % 2 ? 'works, patched for the Multi-device' : 'works']);
   assert.equal(await page.eval(`[...document.querySelectorAll('.game-disk')].findIndex(d => d.innerText.includes('the game is on this disk'))`), n % 2);
   await page.until(`document.activeElement.innerText === ${JSON.stringify(game.title)}`, 5000);
+  assert.deepEqual([await fact('Crew'), await fact('Collection number')], [game.crew, game.number]);
+  assert.equal(await page.eval(`document.querySelector('.game-facts a').getAttribute('href')`), '#crew=' + encodeURIComponent(game.crew));
+  await open(games.find(g => g.crew === 'Homebrew'));
+  assert.deepEqual([await fact('Crew'), await fact('Collection number')], [undefined, undefined]);
+  // A description and no steps, as homebrew has
+  await open(games[13]);
+  await page.until(`document.querySelector('.game').innerText.includes("A made-up game for the bench: rock & roll, with its author's own <words>.")`);
+  assert.equal(await page.eval(`document.querySelector('.game').innerText.includes('To start it')`), false);
   const marked = games.find(g => g.title.includes('<b>'));
   await open(marked);
   assert.deepEqual([await text('.game h2'), await page.eval(`document.querySelectorAll('.game b').length`)], [marked.title, 0]);

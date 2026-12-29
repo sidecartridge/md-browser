@@ -16,6 +16,7 @@ import sys
 import zlib
 from pathlib import Path
 
+HOMEBREW = (6, 18)  # disk sets with no crew and no number
 LETTERS = "0ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 WORDS = ("Amber Basalt Cobalt Dune Ember Flint Garnet Harbor Indigo Jasper Kelp Lantern Marble "
          "Nimbus Onyx Pepper Quartz Raven Sable Tundra Umber Velvet Willow Yonder Zephyr").split()
@@ -61,7 +62,11 @@ def build(out):
         for d in range(count):
             size = 368640 if i % 5 else 737280
             data = rng.getrandbits(8 * 4096).to_bytes(4096, "little") * (size // 4096)
-            name = (f"Copper Crew {number + i}" if count == 1 else
+            name = (f"Made at home {i}" if i in HOMEBREW else
+                    f"Zinc-Bug {i + 4}" if i % 4 == 1 else
+                    f"Copper Crew PD {i}" if i in (4, 20) else
+                    f"Copper Crew {number + i} LB" if i == 2 else
+                    f"Copper Crew {number + i}" if count == 1 else
                     f"Copper Crew {number + i} {d + 1}/{count}" if i != 15 else
                     f"Tin: Pot? {'AB'[d]}")
             check = write(f"DISK/{sid:08X}"[:7] + f"/{sid:08X}.D{d + 1:02d}", data)
@@ -91,16 +96,16 @@ def build(out):
             flags |= 16
             ply = write(f"GAME/{gid >> 24:02X}/{gid:08X}.PLY", picture(rng))
         if n % 3:
-            flags |= 128
-            desc = ["A made-up game for the bench."] if n % 2 else []
+            desc = ["A made-up game for the bench: rock & roll, with", "its author's own <words>."] if n % 2 else []
             flags |= 64 if desc else 0
-            steps = [f"Open MENU.PRG on the desktop, press {n % 9 + 1},", "then Space."]
-            lines = desc + [""] * (3 - len(desc)) + steps + [""] * 2
+            steps = [] if n % 12 == 1 else [f"Open MENU.PRG on the desktop, press {n % 9 + 1},", "then Space."]
+            flags |= 128 if steps else 0
+            lines = desc + [""] * (3 - len(desc)) + steps + [""] * (4 - len(steps))
             txt = write(f"GAME/{gid >> 24:02X}/{gid:08X}.TXT",
-                        b"MDCD" + struct.pack("<HBB", 2, len(desc), 2) + b"".join(text(l, 50) for l in lines))
+                        b"MDCD" + struct.pack("<HBB", 2, len(desc), len(steps)) + b"".join(text(l, 50) for l in lines))
         games.append((letter, struct.pack(
             "<I40s24s19sBHBBIBBBBIIIIIII", gid, text(title, 40),
-            text("" if n % 5 == 0 else f"{WORDS[n % 25]} Soft", 24), text(disks[0].split(" 1/")[0][:19], 19),
+            text("" if n % 5 == 0 else f"{WORDS[n % 25]} Soft", 24), text("Homebrew" if n % len(sets) in HOMEBREW else disks[0].split(" 1/")[0][:19], 19),
             min(2, len(disks)) if n % 2 else 1, 0 if n % 7 == 0 else 1985 + n % 9, len(disks), flags, 0,
             1 + n % 2, 3 if n % 4 == 0 else 1, 1 + n % 2, n % 9 + 1, sid, pic, ply, 0, txt, 0, set_crc)))
 

@@ -60,8 +60,8 @@ test('letters, and Back', async () => {
 
 test('search by title, by disk, and nothing found', async () => {
   await open('#A');
-  await type('copper crew 101');
-  await page.until(`document.querySelector('.games-heading h2').textContent.includes('101')`);
+  await type('zinc-bug 5');
+  await page.until(`document.querySelector('.games-heading h2').textContent.includes('bug 5')`);
   assert.equal((await titles()).length, 3);
   await type('zephyr long');
   await page.until(`document.querySelectorAll('.game-card').length === 1`);
@@ -72,6 +72,55 @@ test('search by title, by disk, and nothing found', async () => {
   await page.eval('history.back()');
   await page.until(`document.querySelector('.games-heading h2').textContent === 'A'`);
   assert.equal(await page.eval(`document.querySelector('.browser-search-field input').value`), '');
+});
+
+// Each crew's name and number of games, the active one marked
+const crews = () => page.eval(`[...document.querySelectorAll('.games-crew')].filter(e => e.getClientRects().length)
+  .map(e => (e.classList.contains('is-active') ? '*' : '') + e.innerText.trim().replace(/\\s+/g, ' '))`);
+const disks = () => page.eval(`[...document.querySelectorAll('.game-card > span:last-child')].map(e => e.textContent)`);
+const crew = name => page.click(`.games-crew[href$="crew=${encodeURIComponent(name)}"]`);
+
+test('one crew, alone and with a letter or a search', async () => {
+  await open('#new');
+  const every = ['Copper Crew 33', 'Zinc-Bug 15', 'Copper Crew PD 5', 'Homebrew 5', 'Tin: Pot? A 2'];
+  assert.deepEqual(await crews(), ['*All', ...every]);
+  await crew('Zinc-Bug');
+  await page.until(`document.querySelector('.games-heading h2').textContent === 'Zinc-Bug'`);
+  // By collection number, 9 before 13, and nobody else's
+  const numbers = (await disks()).map(d => +/^Zinc-Bug (\d+)$/.exec(d)[1]);
+  assert.equal(numbers.length, 15);
+  assert.deepEqual(numbers, numbers.toSorted((a, b) => a - b));
+  assert.deepEqual(await crews(), ['All', every[0], '*' + every[1], ...every.slice(2)]);
+
+  // A letter of that crew, then the same letter of all
+  const letter = await page.eval(`document.querySelector('.games-letter[href*="crew"]').textContent`);
+  await page.click('.games-letter[href*="crew"]');
+  await page.until(`document.querySelector('.games-heading h2').textContent === '${letter} · Zinc-Bug'`);
+  const some = await disks();
+  assert.ok(some.length && some.every(d => d.startsWith('Zinc-Bug')), some.join());
+  await page.click('.games-crew');
+  await page.until(`document.querySelector('.games-heading h2').textContent === '${letter}'`);
+  assert.ok((await titles()).length >= some.length);
+
+  // The search stays in the crew, and says how many the others have
+  await open('#crew=Zinc-Bug');
+  await type('a');
+  await page.until(`document.querySelector('.games-heading h2').textContent === '“a” · Zinc-Bug'`);
+  assert.ok((await disks()).every(d => d.startsWith('Zinc-Bug')));
+  assert.equal(await page.eval(`document.querySelector('.games-crew.is-active small').textContent.trim()`), String((await titles()).length));
+  await type('');
+  await page.until(`document.querySelector('.games-heading h2').textContent === 'Zinc-Bug'`);
+});
+
+test('a crew opens from its address, whatever is in its name', async () => {
+  await open('#crew=' + encodeURIComponent('Tin: Pot? A'));
+  assert.deepEqual([await heading(), (await titles()).length], ['Tin: Pot? A', 2]);
+  await open('#Q&crew=Homebrew');
+  assert.ok(await page.eval(`document.body.innerText.includes('This crew has no game with this letter')`));
+  await open('#A&crew=Nobody');
+  assert.equal(await heading(), 'A');
+  await open('#crew=Homebrew');
+  assert.deepEqual([await heading(), new Set(await disks())], ['Homebrew', new Set(['Homebrew'])]);
 });
 
 test('a view opens from its address', async () => {

@@ -6,7 +6,8 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 
 ### New features
 - Browse the games by letter, with a picture of each, or search them by title, publisher or disk ("Automation 453").
-- Open a game to see its screens, whether it works on an ST and an STE, how to start it from the crackers' menu, its disks, and the other games on them.
+- Choose a crew (Automation, D-Bug, Medway Boys...) or homebrew to see only its games, by collection number, by letter or in a search. It replaces the tags of earlier versions.
+- Open a game to see its screens, its crew and collection number, its description when it has one, whether it works on an ST and an STE, how to start it from the crackers' menu, its disks, and the other games on them.
 - Download all the disks of a game at once, into the folder you choose, while you look at other games.
 - **New** lists the latest homebrew.
 - **Contribute** opens a window that says how to send your own disk: with a form on GitHub, or by email.
@@ -20,6 +21,7 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 ### Fixes
 - A download that fails no longer deletes or damages a file with the same name on the card, and a download cut half way is no longer reported as complete.
 - An upload that fails or is cancelled no longer costs you the file with the same name on the card, and leaves no half file. Cancel now ends the file being uploaded, not the first of the list.
+- The USB drive no longer disconnects when the Wi-Fi is busy.
 - The pages open faster: the browser waited about two seconds for files it already had.
 - A pause of more than two seconds in the Wi-Fi no longer ends an upload: the Multi-device now waits 20 seconds.
 - File names that are too long are refused, instead of being cut to a name that another file may have.

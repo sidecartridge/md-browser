@@ -25,7 +25,7 @@
 
   <script>
     const STORE = '<!--#STORE-->';
-    const MAX_FOUND = 200;
+    const STEP = 200;  // cards shown at first, and with each "Show more"
 
     // Title screens are drawn when their card comes into view, and let go when
     // it is far away: a letter can have hundreds.
@@ -61,7 +61,7 @@
 
     function appManager() {
       // Outside the page's reactive state: thousands of records nobody edits
-      let all = [], fresh = [], at = '', left = {};
+      let all = [], fresh = [], at = '', left = {}, listed = [], long = {};
       return {
         letters: Store.LETTERS,
         state: 'loading',
@@ -72,6 +72,8 @@
         hasNew: false,
         view: '',
         letter: '',
+        crews: [],
+        crew: '',
         query: '',
         found: 0,
         shown: [],
@@ -113,23 +115,28 @@
           }
           this.total = all.length;
           this.hasNew = fresh.length > 0;
-          this.counts = {};
-          for (const game of all) this.counts[game.letter] = (this.counts[game.letter] || 0) + 1;
           this.state = 'ready';
           this.route();
         },
         // The address says what is shown, so Back works and a view can be
-        // kept: #new, #A (0 for numbers), #find=xenon, #game=1ECD37AB
+        // kept: #new, #A (0 for numbers), #find=xenon, #game=1ECD37AB. One crew's
+        // games are #crew=D-Bug, #A&crew=D-Bug, #find=xenon&crew=D-Bug
         route() {
           if (this.state !== 'ready') return;
-          let hash = location.hash.slice(1);
-          try { hash = decodeURIComponent(hash); } catch (_) { /* as it was typed */ }
-          const known = hash.length === 1 && this.counts[hash];
-          if (hash !== at) {
+          const address = location.hash.slice(1), text = s => { try { return decodeURIComponent(s); } catch (_) { return s; } };
+          const [, what, crew = ''] = /^(.*?)(?:(?:^|&)crew=([^&]*))?$/.exec(address);
+          const hash = text(what);
+          this.crew = all.some(g => g.crew === text(crew)) ? text(crew) : '';
+          const games = this.crew ? all.filter(g => g.crew === this.crew) : all;
+          this.crews = Store.crews(all);
+          this.counts = {};
+          for (const game of games) this.counts[game.letter] = (this.counts[game.letter] || 0) + 1;
+          const known = hash.length === 1 && this.letters.includes(hash) && (this.crew || this.counts[hash]);
+          if (address !== at) {
             left[at] = scrollY;
-            const top = hash.startsWith('game=') ? 0 : left[hash] || 0;
+            const top = hash.startsWith('game=') ? 0 : left[address] || 0;
             this.$nextTick(() => scrollTo(0, top));
-            at = hash;
+            at = address;
           }
           const game = hash.startsWith('game=') && all.find(g => Store.hex(g.id) === hash.slice(5));
           if (game) {
@@ -144,24 +151,50 @@
           if (hash.startsWith('find=')) {
             this.view = 'find';
             this.query = hash.slice(5);
-            const games = Store.search(all, this.query);
-            this.found = games.length;
-            this.shown = games.slice(0, MAX_FOUND).map(game => ({ game }));
+            const found = Store.search(all, this.query);
+            this.crews = this.crewsIn(found);
+            this.list(found.filter(g => !this.crew || g.crew === this.crew));
             return;
           }
           this.query = '';
+          if (this.crew && !known) {
+            this.view = 'crew';
+            this.list(Store.byNumber(games));
+            return;
+          }
           if (this.hasNew && (hash === 'new' || !known)) {
             this.view = 'new';
             this.shown = fresh;
           } else {
             this.view = 'letter';
             this.letter = known ? hash : [...this.letters].find(l => l !== '0' && this.counts[l]) || '0';
-            this.shown = all.filter(game => game.letter === this.letter).map(game => ({ game }));
+            this.crews = this.crewsIn(all.filter(game => game.letter === this.letter));
+            this.shown = games.filter(game => game.letter === this.letter).map(game => ({ game }));
           }
           this.found = this.shown.length;
         },
+        list(games) {
+          listed = games;
+          this.found = games.length;
+          this.shown = games.slice(0, long[at] || STEP).map(game => ({ game }));
+        },
+        showMore() {
+          long[at] = this.shown.length + STEP;
+          this.list(listed);
+        },
+        // Every crew keeps its place, with how many of these games it has
+        crewsIn(games) {
+          const here = new Map(Store.crews(games).map(c => [c.name, c.games]));
+          return Store.crews(all).map(c => ({ name: c.name, games: here.get(c.name) || 0 }));
+        },
+        // The same letter or search, of another crew or of all
+        crewAddress(crew) {
+          const what = this.view === 'letter' ? this.letter : this.view === 'find' ? 'find=' + encodeURIComponent(this.query) : '';
+          return '#' + [what, crew && 'crew=' + encodeURIComponent(crew)].filter(Boolean).join('&');
+        },
         typed() {
-          const hash = this.query.trim() ? 'find=' + encodeURIComponent(this.query) : '';
+          const hash = [this.query.trim() && 'find=' + encodeURIComponent(this.query), this.crew && 'crew=' + encodeURIComponent(this.crew)]
+            .filter(Boolean).join('&');
           // One step of Back leaves the search, not one per key
           history[this.view === 'find' ? 'replaceState' : 'pushState'](null, '', '#' + hash);
           this.route();
@@ -170,14 +203,16 @@
         heading() {
           if (this.view === 'game') return this.disks.length > 1 ? 'Also on these disks' : 'Also on this disk';
           if (this.view === 'new') return 'New homebrew';
-          if (this.view === 'find') return `“${this.query.trim()}”`;
-          return this.letter === '0' ? 'Numbers and symbols' : this.letter;
+          if (this.view === 'crew') return this.crew;
+          const what = this.view === 'find' ? `“${this.query.trim()}”` : this.letter === '0' ? 'Numbers and symbols' : this.letter;
+          return this.crew ? `${what} · ${this.crew}` : what;
         },
         note() {
           if (this.view === 'new') return 'The latest homebrew games, newest first.';
           if (this.view === 'find' && this.found > this.shown.length) {
             return `The first ${this.shown.length}. Add a word to narrow the search.`;
           }
+          if (this.view === 'crew' && this.found > this.shown.length) return `The first ${this.shown.length}, by collection number.`;
           return '';
         },
         about(game) { return [game.publisher, game.year || ''].filter(Boolean).join(' · '); },
@@ -216,7 +251,7 @@
         // Verdicts of the collection's tests; the published disk is the patched one
         facts(game) {
           const says = ['', 'works', 'works, patched for the Multi-device', 'does not work'];
-          return [['Atari ST', says[game.st]], ['Atari STE', says[game.ste]],
+          return [['Crew', game.number && game.crew], ['Collection number', game.number], ['Atari ST', says[game.st]], ['Atari STE', says[game.ste]],
             ['Memory', game.ram ? (game.ram < 1024 ? `${game.ram} KB` : `${game.ram / 1024} MB`) : '']]
             .filter(([, value]) => value).map(([name, value]) => ({ name, value }));
         },
@@ -442,8 +477,16 @@
             <a href="#new" x-show="hasNew" class="games-letter games-letter-new"
               :class="{'is-active': view === 'new'}">New</a>
             <template x-for="l in letters" :key="l">
-              <a :href="counts[l] ? '#' + l : null" class="games-letter" x-text="letterName(l)"
+              <a :href="counts[l] ? '#' + l + (crew && '&crew=' + encodeURIComponent(crew)) : null" class="games-letter" x-text="letterName(l)"
                 :class="{'is-active': view === 'letter' && letter === l, 'is-disabled': !counts[l]}"></a>
+            </template>
+          </div>
+          <div class="games-crews" role="group" aria-label="Crew">
+            <a :href="crewAddress('')" class="games-crew" :class="{'is-active': !crew}" :aria-current="!crew">All</a>
+            <template x-for="c in crews" :key="c.name">
+              <a :href="c.games ? crewAddress(c.name) : null" class="games-crew" :aria-current="crew === c.name"
+                :class="{'is-active': crew === c.name, 'is-disabled': !c.games}"><span x-text="c.name"></span>
+                <small x-text="' ' + c.games.toLocaleString()"></small></a>
             </template>
           </div>
         </section>
@@ -469,7 +512,8 @@
               <template x-for="fact in facts(game)" :key="fact.name">
                 <div>
                   <dt x-text="fact.name"></dt>
-                  <dd x-text="fact.value"></dd>
+                  <dd x-text="fact.value" x-show="fact.name !== 'Crew'"></dd>
+                  <dd x-show="fact.name === 'Crew'"><a :href="'#crew=' + encodeURIComponent(game.crew)" x-text="game.crew"></a></dd>
                 </div>
               </template>
               <div x-show="text.steps">
@@ -521,7 +565,8 @@
             <span class="browser-count-badge" x-text="found.toLocaleString()"></span>
           </div>
           <p class="games-note" x-show="note()" x-text="note()"></p>
-          <p class="games-note" x-show="view === 'find' && !found">No game, publisher or disk has these words.</p>
+          <p class="games-note" x-show="!found && view !== 'game'"
+            x-text="view === 'find' ? 'No game, publisher or disk has these words.' : 'This crew has no game with this letter.'"></p>
           <div class="games-grid">
             <template x-for="{ game, date } in shown" :key="game.id">
               <a class="game-card" :href="'#game=' + Store.hex(game.id)">
@@ -537,6 +582,7 @@
               </a>
             </template>
           </div>
+          <button type="button" class="pure-button games-more" x-show="view !== 'game' && found > shown.length" @click="showMore()">Show more</button>
         </section>
       </div>
     </div>
