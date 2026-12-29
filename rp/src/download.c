@@ -352,13 +352,12 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
   return ERR_OK;  // Header check passed
 }
 
-static void httpClientResultCompleteFn(void *arg, httpc_result_t httpcResult,
+static void httpClientResultCompleteFn(__unused void *arg,
+                                       httpc_result_t httpcResult,
                                        u32_t rxContentLen, u32_t srvRes,
                                        err_t err) {
-  HTTPC_REQUEST_T *req = (HTTPC_REQUEST_T *)arg;
   DPRINTF("Request complete: result %d len %u server_response %u err %d\n",
           httpcResult, rxContentLen, srvRes, err);
-  req->complete = true;
 
   // A pending redirect is not a failure: the transfer was aborted on
   // purpose to follow the Location target. Drop the (empty) destination

@@ -36,9 +36,9 @@ static volatile uint8_t protocolRingHead = 0;  // next write index (ISR)
 static volatile uint8_t protocolRingTail = 0;  // next read index (main loop)
 static volatile uint32_t protocolRingDropped = 0;
 
-static uint32_t memorySharedAddress = 0;
-static uint32_t memoryRandomTokenAddress = 0;
-static uint32_t memoryRandomTokenSeedAddress = 0;
+static uintptr_t memorySharedAddress = 0;
+static uintptr_t memoryRandomTokenAddress = 0;
+static uintptr_t memoryRandomTokenSeedAddress = 0;
 
 static void mngr_start_booster_now(void) {
   if (startBooster) return;
@@ -117,7 +117,7 @@ void __not_in_flash_func(mngr_dma_irq_handler_lookup)(void) {
 
 void mngr_preinit() {
   // Memory shared address
-  memorySharedAddress = (unsigned int)&__rom_in_ram_start__;
+  memorySharedAddress = (uintptr_t)&__rom_in_ram_start__;
   memoryRandomTokenAddress = memorySharedAddress + TERM_RANDOM_TOKEN_OFFSET;
   memoryRandomTokenSeedAddress =
       memorySharedAddress + TERM_RANDON_TOKEN_SEED_OFFSET;
@@ -246,8 +246,6 @@ void __not_in_flash_func(mngr_loop)() {
 }
 
 int mngr_init() {
-  SEND_COMMAND_TO_DISPLAY(DISPLAY_COMMAND_NOP);
-
   // Initialize the network
   int err = network_initChipOnly();
   if (err != 0) {
