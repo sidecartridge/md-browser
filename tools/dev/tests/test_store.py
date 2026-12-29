@@ -95,10 +95,22 @@ class Store(unittest.TestCase):
     def test_folder_with_that_name(self):
         folder = self.path / "Disk 1.st.rw"
         folder.mkdir()
-        self.assertTrue(self.ask()["exists"])
-        self.assertEqual(self.ask(replace=1)["error"], "")
-        self.assertIn("folder", self.dev.wait_download()["error"])
+        for replace in (None, 1):
+            answer = self.ask(replace=replace)
+            self.assertIn("folder", answer["error"])
+            self.assertNotIn("exists", answer)
         self.assertEqual([p.name for p in self.path.iterdir()], ["Disk 1.st.rw"])
+
+    def test_upload_from_url_afterwards(self):
+        # It has its own name and size, not those of the storage's file
+        self.ask()
+        self.assertEqual(self.dev.wait_download()["error"], "")
+        path, size, _ = self.disks[1]
+        url = f"http://{emu.HOST_SEEN_BY_DEVICE}:{self.port}/v2{path}"
+        self.assertEqual(self.dev.get("download.cgi", folder="/" + self.name, url=url)["error"], "")
+        self.assertEqual(self.dev.wait_download()["error"], "")
+        self.assertEqual({n: len(d) for n, d in self.files().items()},
+                         {"Disk 1.st.rw": self.disks[0][1], Path(path).name: size})
 
     def test_file_that_appears_meanwhile(self):
         self.ask()
