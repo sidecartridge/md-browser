@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""The firmware running in EmuMD's Hatari, for scripts and for hands.
+
+    tools/dev/emu.py [--port 8080] [--sd DIR]     run it until Ctrl-C
+
+    from emu import Device
+    with Device() as dev:             # built, booted, on Wi-Fi, card in dev.sd
+        dev.get("ls.cgi", folder="/")
+
+Each Device has a folder of its own under tools/dev/logs/emu/ with the
+microSD card (sd/), the flash and log.txt. The emulated device reaches this
+computer at 10.0.2.2. Build first with tools/dev/mdfw.sh build.
+"""
+import argparse
+import itertools
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DEV = Path(__file__).resolve().parent
+ROOT = DEV.parent.parent
+sys.path.insert(0, str(DEV))
+import md_settings  # noqa: E402
+
+FIRMWARE = ROOT / "build" / "md-browser.mdfw"
+RUNS = DEV / "logs" / "emu"
+TOS = ROOT / "emu" / "tos" / "tos104uk.img"
+HOST_SEEN_BY_DEVICE = "10.0.2.2"
+_count = itertools.count()
+
+
+def hatari():
+    """The Hatari that mdfw would run: EMUMD_CACHE's, or this project's."""
+    cache = Path(os.environ.get("EMUMD_CACHE") or DEV / "builds" / "emumd-cache")
+    src = cache / "hatari-fork" / "build" / "src"
+    for path in (src / "Hatari.app/Contents/MacOS/Hatari", src / "hatari"):
+        if path.is_file():
+            return path
+    sys.exit("emu.py: no EmuMD Hatari: run tools/dev/build_hatari_fork.sh")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Device:
+    def __init__(self, port=0, sd=None, settings=None, life=170, name="run"):
+        self.port = port or free_port()
+        self.settings = settings or {}
+        self.life = life
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        self.dir = RUNS / f"{stamp}-{os.getpid()}-{next(_count)}-{name}"
+        self.sd = Path(sd).resolve() if sd else self.dir / "sd"
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.proc = None
+
+    def _hatari(self, flash, *extra):
+        for path in (FIRMWARE, TOS):
+            if not path.exists():
+                sys.exit(f"emu.py: no {path.relative_to(ROOT)} (see emu/README.md)")
+        # Hatari itself, not mdfw run: it ignores SIGTERM, and a leftover would
+        # keep the port and answer the next test with the old firmware.
+        with open(self.dir / "log.txt", "a") as log:
+            return subprocess.Popen(
+                [str(hatari()), "--configfile", os.devnull, "--tos", str(TOS), "--machine", "st",
+                 "--harddrive", "none", "--md-sd", str(self.sd), "--md-option", f"flash={flash}",
+                 "--md-verbose", "on", "--sound", "off", "--fast-boot", "on", "--fast-forward", "on",
+                 *extra, "--md-firmware", str(FIRMWARE)],
+                stdout=log, stderr=subprocess.STDOUT, cwd=self.dir,
+                env=dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy"))
+
+    def start(self):
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", self.port)) == 0:
+                sys.exit(f"emu.py: port {self.port} is taken")
+        self.sd.mkdir(parents=True, exist_ok=True)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        # A blank flash gets the Booster's set-up on its first boot, with Wi-Fi
+        # off (WIFI_MODE 0): boot once, turn it on, boot again.
+        seed, flash = self.dir / "seed.bin", self.dir / "flash.bin"
+        first = self._hatari(seed, "--run-vbls", "150")
+        try:
+            first.wait(30)
+        finally:
+            first.kill()
+        image = md_settings.set_values(seed.read_bytes(), {"WIFI_MODE": "1"}, md_settings.GLOBAL)
+        flash.write_bytes(md_settings.set_values(image, self.settings))
+        seed.unlink()
+        self.proc = self._hatari(flash, "--md-option", f"wifi_forward=tcp:{self.port}:80",
+                                 "--run-vbls", "100000000")
+        self.deadline = time.monotonic() + self.life
+        end = time.monotonic() + 20
+        while True:
+            try:
+                self.get("download_status.cgi", timeout=2)
+                return self
+            except OSError as err:
+                if self.proc.poll() is not None or time.monotonic() > end:
+                    self.stop()
+                    raise RuntimeError(f"the device did not answer: {err}; see {self.dir}/log.txt")
+                time.sleep(0.1)
+
+    def stop(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+            self.proc = None
+
+    __enter__ = start
+
+    def __exit__(self, *_):
+        self.stop()
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def log(self):
+        return (self.dir / "log.txt").read_text(errors="replace")
+
+    def raw(self, path, data=None, timeout=10, **query):
+        """The bytes a path answers with. Raises when the firmware crashed."""
+        url = f"{self.url}/{path}" + ("?" + urllib.parse.urlencode(query) if query else "")
+        try:
+            with urllib.request.urlopen(url, data=data, timeout=timeout) as answer:
+                return answer.read()
+        except OSError:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"the firmware stopped; see {self.dir}/log.txt") from None
+            raise
+
+    def get(self, path, timeout=10, **query):
+        return json.loads(self.raw(path, timeout=timeout, **query))
+
+    def wait_download(self, limit=30):
+        """Poll download_status.cgi as the pages do; the last answer."""
+        end = time.monotonic() + limit
+        while True:
+            status = self.get("download_status.cgi")
+            if status.get("error") or status["status"] in ("idle", "completed", "failed"):
+                return status
+            if time.monotonic() > end:
+                raise TimeoutError(f"download still {status['status']} after {limit} s")
+            time.sleep(0.1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--sd", help="folder standing in for the microSD card (default: a new one)")
+    ap.add_argument("settings", nargs="*", metavar="KEY=VALUE", help="the app's settings to change")
+    args = ap.parse_args()
+    changes = dict(s.split("=", 1) for s in args.settings)
+    with Device(port=args.port, sd=args.sd, settings=changes) as dev:
+        print(f"{dev.url}\ncard: {dev.sd}\nlog:  {dev.dir}/log.txt\nCtrl-C stops it", flush=True)
+        try:
+            dev.proc.wait()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()

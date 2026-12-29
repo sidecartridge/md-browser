@@ -57,7 +57,11 @@ Flash for a quick test with `picotool load dist/<UUID>-<version>.uf2`.
 - Cutting the tag is the maintainer's call: prepare everything, then hand off. Don't run `make tag` (or `git tag`/`git push --tags`) yourself.
 
 ### Tests
-There is no test suite. Verification is: build succeeds, UF2 boots on hardware, manual interaction with the web UI and the serial debug console (UART, debug builds only).
+`tools/dev/check.sh` runs every automatic check in about a minute: the firmware's own C code, built for this computer and run in EmuMD's Hatari with an emulated Multi-device (`emu/README.md`), is driven through its web calls and its pages in headless Chrome. `tools/dev/emu.py` leaves one running for you to use. Add a test to `tools/dev/tests/` with every change of behaviour.
+
+EmuMD has no USB, no radio and this computer's memory, so an out-of-memory fault, the USB drive, speed and the bus timing are only true on the device: build it with `build.sh`, flash it, and use the web UI and the serial debug console (UART, debug builds only).
+
+A new `.c` file or library in `rp/src/` must be added to `mdfw.ini` as well as to `rp/src/CMakeLists.txt`.
 
 ## Architecture
 
