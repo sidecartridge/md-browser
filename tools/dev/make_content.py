@@ -60,7 +60,7 @@ def build(out):
         disks, record = [], b""
         for d in range(count):
             size = 368640 if i % 5 else 737280
-            data = rng.randbytes(4096) * (size // 4096)
+            data = rng.getrandbits(8 * 4096).to_bytes(4096, "little") * (size // 4096)
             name = (f"Copper Crew {number + i}" if count == 1 else
                     f"Copper Crew {number + i} {d + 1}/{count}" if i != 15 else
                     f"Tin: Pot? {'AB'[d]}")

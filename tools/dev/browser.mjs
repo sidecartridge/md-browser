@@ -32,6 +32,10 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
   const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--mute-audio',
     '--disable-background-networking', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // If this script is killed, its end of the pipe closes and the shell takes
+  // Chrome down with it.
+  const guard = spawn('/bin/sh', ['-c', 'read _; kill "$1" 2>/dev/null; rm -rf "$2"', 'guard', proc.pid, profile],
+    { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
   const endpoint = await new Promise((done, fail) => {
     let text = '';
     proc.stderr.on('data', d => {
@@ -143,6 +147,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
     },
     close: async () => {
       ws.close();
+      guard.kill();
       const gone = new Promise(done => proc.on('exit', done));
       proc.kill();
       await Promise.race([gone, sleep(3000).then(() => proc.kill('SIGKILL'))]);

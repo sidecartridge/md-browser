@@ -53,30 +53,37 @@ def free_port():
 
 
 class Device:
-    def __init__(self, port=0, sd=None, settings=None, life=170, name="run"):
+    def __init__(self, port=0, sd=None, settings=None, name="run", flash=None, firmware=FIRMWARE):
         self.port = port or free_port()
         self.settings = settings or {}
-        self.life = life
+        self.flash = flash          # a flash image to start from, instead of a blank one
+        self.firmware = firmware
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self.dir = RUNS / f"{stamp}-{os.getpid()}-{next(_count)}-{name}"
         self.sd = Path(sd).resolve() if sd else self.dir / "sd"
         self.url = f"http://127.0.0.1:{self.port}"
         self.proc = None
+        self.guards = []
 
     def _hatari(self, flash, *extra):
-        for path in (FIRMWARE, TOS):
+        for path in (self.firmware, TOS):
             if not path.exists():
                 sys.exit(f"emu.py: no {path.relative_to(ROOT)} (see emu/README.md)")
         # Hatari itself, not mdfw run: it ignores SIGTERM, and a leftover would
         # keep the port and answer the next test with the old firmware.
         with open(self.dir / "log.txt", "a") as log:
-            return subprocess.Popen(
+            proc = subprocess.Popen(
                 [str(hatari()), "--configfile", os.devnull, "--tos", str(TOS), "--machine", "st",
                  "--harddrive", "none", "--md-sd", str(self.sd), "--md-option", f"flash={flash}",
                  "--md-verbose", "on", "--sound", "off", "--fast-boot", "on", "--fast-forward", "on",
-                 *extra, "--md-firmware", str(FIRMWARE)],
+                 *extra, "--md-firmware", str(self.firmware)],
                 stdout=log, stderr=subprocess.STDOUT, cwd=self.dir,
                 env=dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy"))
+        # If this script is killed, its end of the pipe closes and the shell
+        # takes Hatari down with it.
+        self.guards.append(subprocess.Popen(["/bin/sh", "-c", 'read _; kill -9 "$1" 2>/dev/null', "guard", str(proc.pid)],
+                                            stdin=subprocess.PIPE, start_new_session=True))
+        return proc
 
     def start(self):
         with socket.socket() as s:
@@ -87,17 +94,20 @@ class Device:
         # A blank flash gets the Booster's set-up on its first boot, with Wi-Fi
         # off (WIFI_MODE 0): boot once, turn it on, boot again.
         seed, flash = self.dir / "seed.bin", self.dir / "flash.bin"
-        first = self._hatari(seed, "--run-vbls", "150")
-        try:
-            first.wait(30)
-        finally:
-            first.kill()
+        if self.flash:
+            shutil.copyfile(self.flash, seed)
+        else:
+            first = self._hatari(seed, "--run-vbls", "150")
+            try:
+                first.wait(30)
+            finally:
+                first.kill()
+                first.wait()
         image = md_settings.set_values(seed.read_bytes(), {"WIFI_MODE": "1"}, md_settings.GLOBAL)
-        flash.write_bytes(md_settings.set_values(image, self.settings))
+        flash.write_bytes(md_settings.set_values(image, self.settings) if self.settings else image)
         seed.unlink()
         self.proc = self._hatari(flash, "--md-option", f"wifi_forward=tcp:{self.port}:80",
                                  "--run-vbls", "100000000")
-        self.deadline = time.monotonic() + self.life
         end = time.monotonic() + 20
         while True:
             try:
@@ -114,6 +124,11 @@ class Device:
             self.proc.kill()
             self.proc.wait()
             self.proc = None
+        for guard in self.guards:
+            guard.kill()  # first, so it can't reach a process id used again
+            guard.stdin.close()
+            guard.wait()
+        self.guards = []
 
     __enter__ = start
 
@@ -161,8 +176,11 @@ def main():
     changes = dict(s.split("=", 1) for s in args.settings)
     with Device(port=args.port, sd=args.sd, settings=changes) as dev:
         print(f"{dev.url}\ncard: {dev.sd}\nlog:  {dev.dir}/log.txt\nCtrl-C stops it", flush=True)
+        # Until Ctrl-C, or until whoever started this is gone
+        parent = os.getppid()
         try:
-            dev.proc.wait()
+            while dev.alive() and os.getppid() == parent:
+                time.sleep(0.3)
         except KeyboardInterrupt:
             pass
 

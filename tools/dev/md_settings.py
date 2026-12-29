@@ -17,6 +17,7 @@ Usage:
                                                 global settings (Wi-Fi)
 """
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -47,9 +48,12 @@ def entries(flash, sector):
     """(offset, key, type, value) of each entry in the sector, in order."""
     out = []
     for off in range(sector, sector + SECTOR - ENTRY + 1, ENTRY):
-        if flash[off] in (0, 0xFF):
+        # Older versions wrote unused memory after the last entry: stop at what
+        # is no key, as the firmware does (checkKeyFormat in settings.c).
+        name = flash[off:off + KEY].split(b"\0")[0]
+        if not re.fullmatch(rb"[A-Z0-9_]+", name) or flash[off + KEY] not in TYPES:
             break
-        key = flash[off:off + KEY].split(b"\0")[0].decode()
+        key = name.decode()
         value = flash[off + KEY + TYPE:off + ENTRY].split(b"\0")[0].decode(errors="replace")
         out.append((off, key, flash[off + KEY], value))
     return out

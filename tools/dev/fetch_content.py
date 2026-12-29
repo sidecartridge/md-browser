@@ -3,9 +3,11 @@
 
     tools/dev/fetch_content.py            the catalogue, every index, and all
                                           the files of a few chosen games
+    tools/dev/fetch_content.py --cdn      only the files the pages load from
+                                          public CDNs (emu/content/cdn/), for
+                                          the browser tests
 
-Also the four files the pages load from public CDNs (emu/content/cdn/), so the
-browser tests work without internet. emu/content/ is gitignored: these are
+Both fetch the CDN files, so the browser tests work without internet. emu/content/ is gitignored: these are
 real games, never commit them. Run it again to follow a new publication.
 """
 import struct
@@ -34,7 +36,17 @@ def fetch(url):
         return answer.read()
 
 
+def fetch_cdn():
+    (OUT / "cdn").mkdir(parents=True, exist_ok=True)
+    for url, name in CDN.items():
+        (OUT / "cdn" / name).write_bytes(fetch("https://" + url))
+
+
 def main():
+    fetch_cdn()
+    if "--cdn" in sys.argv[1:]:
+        return
+
     def console(path, check=None):
         data = fetch(BASE + "v2/console/" + path)
         if check is not None and zlib.crc32(data) != check:
@@ -69,9 +81,6 @@ def main():
             for n in range(data[6]):
                 jobs[f"{disk}.D{n + 1:02d}"] = struct.unpack_from("<I", data, 20 + 32 * n)[0]
         list(pool.map(lambda j: console(*j), jobs.items()))
-    (OUT / "cdn").mkdir(parents=True, exist_ok=True)
-    for url, name in CDN.items():
-        (OUT / "cdn" / name).write_bytes(fetch("https://" + url))
     print(f"serial {serial}: {len(records)} games listed, {len(jobs)} of their files, in {OUT}")
 
 

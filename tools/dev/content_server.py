@@ -42,6 +42,8 @@ milliseconds), so a test can read back what was asked for and when.
 
 from __future__ import annotations
 
+from __future__ import annotations
+
 import argparse
 import datetime
 import os
@@ -237,8 +239,10 @@ def main() -> int:
     print(f"serving {args.root} on {server.server_address[0]}:{server.server_address[1]}", flush=True)
     print("knobs: " + knobs.text().decode().strip(), flush=True)
     try:
-        while True:
-            time.sleep(3600)
+        parent = os.getppid()
+        while os.getppid() == parent:  # whoever started it is still there
+            time.sleep(0.5)
+        return 0
     except KeyboardInterrupt:
         return 0
 

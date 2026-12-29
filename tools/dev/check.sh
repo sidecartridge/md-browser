@@ -22,9 +22,11 @@ if ! tools/dev/mdfw.sh build > "$LOGS/build.out" 2>&1; then
   echo "FAIL  build ($LOGS/build.out)"
   exit 1
 fi
-[[ -d emu/content/cdn ]] || python3 tools/dev/fetch_content.py || exit 1
+[[ -d emu/content/cdn ]] || python3 tools/dev/fetch_content.py --cdn || exit 1
 
 pids=() names=()
+# The suites' own guards stop their Hatari and Chrome.
+trap 'kill "${pids[@]}" 2>/dev/null; echo "interrupted"; exit 130' INT TERM HUP
 for file in tools/dev/tests/test_*; do
   name=$(basename "$file"); name=${name%.*}
   if (($#)); then
@@ -33,7 +35,7 @@ for file in tools/dev/tests/test_*; do
     [[ $wanted == yes ]] || continue
   fi
   case $file in
-    *.py)  run=(python3 "$file" --durations 5) ;;
+    *.py)  run=(python3 "$file") ;;
     *.mjs) run=(node --test --test-timeout=60000 "$file") ;;
     *) continue ;;
   esac

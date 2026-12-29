@@ -16,8 +16,8 @@ tools/dev/check.sh                        # every automatic check, about a minut
 ```
 
 `emu.py` uses `tools/dev/logs/emu/<run>/` for its card, flash and `log.txt` (the debug console);
-`--sd DIR` chooses the card, and `KEY=VALUE` changes one of the app's settings. The page tests need
-Node 22 and Chrome.
+`--sd DIR` chooses the card, and `KEY=VALUE` changes one of the app's settings. The scripts need
+Python 3.8 or later, and the page tests Node 22 and Chrome.
 
 ## Content
 
