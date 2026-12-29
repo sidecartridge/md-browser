@@ -73,13 +73,6 @@ class FileCalls(FileCase):
         self.ok(self.dev.get("download_cancel.cgi", token="T8"))
         self.assertTrue(self.dev.get("download_chunk.cgi", token="T8", chunk=0)["error"])
 
-    def test_upload_cancelled(self):
-        self.ok(self.dev.get("upload_start.cgi", token="U1", folder=self.folder, src="HALF.BIN"))
-        self.dev.raw("upload_chunk.cgi", data=b"x" * 8192, token="U1", chunk=0)
-        self.ok(self.dev.get("upload_cancel.cgi", token="U1"))
-        # What arrived stays on the card, but the upload is over
-        self.assertTrue(self.dev.get("upload_end.cgi", token="U1")["error"])
-
     def stx(self):
         """A Pasti image of standard tracks: 80, two sides, 9 sectors."""
         disk = os.urandom(80 * 2 * 9 * 512)

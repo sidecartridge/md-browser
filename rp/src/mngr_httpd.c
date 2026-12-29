@@ -2596,8 +2596,12 @@ cleanup:
 typedef struct {
   char token[MNGR_HTTPD_MAX_TOKEN_LEN];
   FIL file;
+  char *path;       // final path, allocated; the temporary name follows it
+  char *temp_path;  // in the same allocation
+  uint32_t last_used_ms;
   bool in_use;
   bool file_open;
+  bool failed;  // a chunk was not written: the file can't be complete
 } upload_ctx_t;
 static upload_ctx_t upload_contexts[MAX_UPLOAD_CONTEXTS] = {0};
 // Per-connection state for POST-based chunk upload
@@ -2626,6 +2630,8 @@ static upload_ctx_t *alloc_upload_ctx(const char *token) {
     if (!upload_contexts[i].in_use) {
       upload_contexts[i].in_use = true;
       upload_contexts[i].file_open = false;
+      upload_contexts[i].failed = false;
+      upload_contexts[i].last_used_ms = to_ms_since_boot(get_absolute_time());
       strncpy(upload_contexts[i].token, token,
               sizeof(upload_contexts[i].token) - 1);
       upload_contexts[i].token[sizeof(upload_contexts[i].token) - 1] = '\0';
@@ -2720,15 +2726,47 @@ static void free_download_ctx(download_ctx_t *ctx) {
   ctx->token[0] = '\0';
 }
 
-// Free context and close file
-static void free_upload_ctx(upload_ctx_t *ctx) {
-  if (!ctx) return;
-  if (ctx->file_open) {
-    f_close(&ctx->file);
+// End an upload and free its context. A complete one gets its final name; of
+// any other nothing stays on the card. Returns what went wrong, or NULL.
+static const char *end_upload(upload_ctx_t *ctx, bool complete) {
+  const char *error = NULL;
+  // A chunk may still be arriving: it must not reach the next upload's file
+  for (int i = 0; i < MAX_UPLOAD_CONTEXTS; i++) {
+    if (post_chunk_states[i].in_use && post_chunk_states[i].ctx == ctx) {
+      post_chunk_states[i].ctx = NULL;
+      post_chunk_states[i].had_error = true;
+    }
   }
+  if (ctx->file_open) {
+    FRESULT res = f_close(&ctx->file);
+    if (complete && (res != FR_OK || ctx->failed)) {
+      error = "The file could not be written to the microSD card";
+    }
+    if (!complete || error ||
+        !download_moveIntoPlace(ctx->temp_path, ctx->path, true, &error)) {
+      f_unlink(ctx->temp_path);
+    }
+  }
+  free(ctx->path);
+  ctx->path = NULL;
+  ctx->temp_path = NULL;
   ctx->file_open = false;
   ctx->in_use = false;
   ctx->token[0] = '\0';
+  return error;
+}
+
+// End the uploads that were forgotten (a closed page, a lost network) and any
+// other of the same file: the user has started it again.
+static void end_stale_uploads(const char *path) {
+  uint32_t now = to_ms_since_boot(get_absolute_time());
+  for (int i = 0; i < MAX_UPLOAD_CONTEXTS; i++) {
+    upload_ctx_t *ctx = &upload_contexts[i];
+    if (ctx->in_use && (now - ctx->last_used_ms >= UPLOAD_IDLE_MS ||
+                        strcasecmp(ctx->path, path) == 0)) {
+      end_upload(ctx, false);
+    }
+  }
 }
 
 // CGI: start upload
@@ -2768,15 +2806,36 @@ static const char *cgi_upload_start(int iIndex, int iNumParams, char *pcParam[],
     strcpy(json_buff, "{\"error\":\"invalid path parameters\"}");
     goto cleanup;
   }
+  FILINFO there;
+  if (f_stat(decoded_path, &there) == FR_OK &&
+      (there.fattrib & (AM_DIR | AM_RDO))) {
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}",
+             there.fattrib & AM_DIR ? "A folder already has that name"
+                                    : "The file with that name is read-only");
+    goto cleanup;
+  }
+  end_stale_uploads(decoded_path);
+  size_t path_size = strlen(decoded_path) + 1;
+  char *paths = malloc(2 * path_size + sizeof(UPLOAD_TEMP_SUFFIX) - 1);
+  if (!paths) {
+    strcpy(json_buff, "{\"error\":\"out of memory\"}");
+    goto cleanup;
+  }
   upload_ctx_t *ctx = alloc_upload_ctx(token);
   if (!ctx) {
+    free(paths);
     strcpy(json_buff, "{\"error\":\"no context available\"}");
     goto cleanup;
   }
+  ctx->path = paths;
+  ctx->temp_path = paths + path_size;
+  strcpy(ctx->path, decoded_path);
+  strcpy(ctx->temp_path, decoded_path);
+  strcat(ctx->temp_path, UPLOAD_TEMP_SUFFIX);
   // Open file for writing
-  FRESULT res = f_open(&ctx->file, decoded_path, FA_WRITE | FA_CREATE_ALWAYS);
+  FRESULT res = f_open(&ctx->file, ctx->temp_path, FA_WRITE | FA_CREATE_ALWAYS);
   if (res != FR_OK) {
-    free_upload_ctx(ctx);
+    end_upload(ctx, false);
     strcpy(json_buff, "{\"error\":\"cannot open file\"}");
     goto cleanup;
   }
@@ -2813,6 +2872,7 @@ static const char *cgi_upload_chunk(int iIndex, int iNumParams, char *pcParam[],
     strcpy(json_buff, "{\"error\":\"invalid chunk index\"}");
     return "/json.shtml";
   }
+  ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
   // URL-decode the base64 payload parameter
   size_t plen = strlen(payload) + 1;
   char *decodedPayload = malloc(plen);
@@ -2858,6 +2918,7 @@ static const char *cgi_upload_chunk(int iIndex, int iNumParams, char *pcParam[],
     FRESULT res = f_write(&ctx->file, buffer, decodedLen, &written);
     free(buffer);
     if (res != FR_OK || written != decodedLen) {
+      ctx->failed = true;
       strcpy(json_buff, "{\"error\":\"write failed\"}");
       return "/json.shtml";
     }
@@ -2871,16 +2932,25 @@ static const char *cgi_upload_chunk(int iIndex, int iNumParams, char *pcParam[],
 // CGI: end upload
 static const char *cgi_upload_end(int iIndex, int iNumParams, char *pcParam[],
                                   char *pcValue[]) {
-  const char *token = NULL;
-  for (int i = 0; i < iNumParams; i++)
+  const char *token = NULL, *size = NULL;
+  for (int i = 0; i < iNumParams; i++) {
     if (strcmp(pcParam[i], "token") == 0) token = pcValue[i];
+    if (strcmp(pcParam[i], "size") == 0) size = pcValue[i];
+  }
   upload_ctx_t *ctx = token ? find_upload_ctx(token) : NULL;
   if (!ctx) {
     strcpy(json_buff, "{\"error\":\"invalid token\"}");
     return "/json.shtml";
   }
-  free_upload_ctx(ctx);
-  strcpy(json_buff, "{\"status\":\"completed\"}");
+  if (size && strtoull(size, NULL, 10) != f_size(&ctx->file)) {
+    ctx->failed = true;
+  }
+  const char *error = end_upload(ctx, true);
+  if (error) {
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}", error);
+  } else {
+    strcpy(json_buff, "{\"status\":\"completed\"}");
+  }
   return "/json.shtml";
 }
 
@@ -2895,7 +2965,7 @@ static const char *cgi_upload_cancel(int iIndex, int iNumParams,
     strcpy(json_buff, "{\"error\":\"invalid token\"}");
     return "/json.shtml";
   }
-  free_upload_ctx(ctx);
+  end_upload(ctx, false);
   strcpy(json_buff, "{\"status\":\"cancelled\"}");
   return "/json.shtml";
 }
@@ -3737,6 +3807,7 @@ err_t httpd_post_begin(void *connection, const char *uri,
       if (c) chunk = atoi(c + (sizeof("chunk=") - 1));
       if (ctx) {
         upload_stats_begin();
+        ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
         // seek to correct offset
         FRESULT fr = f_lseek(&ctx->file, (DWORD)(chunk * UPLOAD_CHUNK_SIZE));
         if (fr != FR_OK) {
@@ -3761,6 +3832,7 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
   // Write binary chunk data directly to file
   post_chunk_state_t *st = find_post_chunk_state(connection);
   if (st && st->ctx) {
+    st->ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
     UINT written;
     // p->payload may be chained; write each segment
     struct pbuf *q;
@@ -3768,6 +3840,7 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
       FRESULT fr = upload_write(&st->ctx->file, q->payload, q->len, &written);
       if (fr != FR_OK || written != q->len) {
         st->had_error = true;
+        st->ctx->failed = true;
         DPRINTF("POST receive: write failed fr=%d written=%u len=%u\n", fr,
                 (unsigned)written, (unsigned)q->len);
         pbuf_free(p);

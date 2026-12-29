@@ -98,6 +98,15 @@
 #define UPLOAD_CHUNK_SIZE 8192
 #endif
 
+// An upload arrives under this longer name and gets its own when complete
+#define UPLOAD_TEMP_SUFFIX ".uploading"
+
+// An upload with no chunk for this long was forgotten: the next one to start
+// takes its place
+#ifndef UPLOAD_IDLE_MS
+#define UPLOAD_IDLE_MS 60000
+#endif
+
 // Default upload chunk method: "GET" (base64) or "POST" (binary)
 #ifndef UPLOAD_CHUNK_METHOD
 #define UPLOAD_CHUNK_METHOD "POST"

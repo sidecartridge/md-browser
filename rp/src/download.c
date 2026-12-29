@@ -50,49 +50,49 @@ static bool buildPath(char *out, size_t outLen, const char *name,
   return len > 0 && (size_t)len < outLen;
 }
 
-// Give the finished download its final name. A file that already has it is
-// set aside first and deleted last, so a power cut at any point leaves the old
-// file, the new one or both on the card, never neither.
-static bool moveIntoPlace(const char *name) {
-  char finalPath[DOWNLOAD_BUFFLINE_SIZE];
-  char oldPath[DOWNLOAD_BUFFLINE_SIZE];
-  if (!buildPath(finalPath, sizeof(finalPath), name, "")) {
-    return false;
-  }
+bool download_moveIntoPlace(const char *partial, const char *path,
+                            bool mayReplace, const char **error) {
   FILINFO there;
-  bool replacing = f_stat(finalPath, &there) == FR_OK;
+  bool replacing = f_stat(path, &there) == FR_OK;
   if (replacing && (there.fattrib & AM_DIR)) {
-    downloadErrorOverride = "A folder already has that name";
+    *error = "A folder already has that name";
     return false;
   }
-  if (replacing && hasExpected && !expected.replace) {
-    downloadErrorOverride = "A file with that name already exists";
+  if (replacing && !mayReplace) {
+    *error = "A file with that name already exists";
     return false;
   }
+  char *oldPath = NULL;
   if (replacing) {
-    if (!buildPath(oldPath, sizeof(oldPath), name, ".old") ||
-        f_rename(finalPath, oldPath) != FR_OK) {
+    size_t size = strlen(path) + sizeof(".old");
+    oldPath = malloc(size);
+    if (oldPath == NULL) {
+      *error = "Out of memory";
+      return false;
+    }
+    snprintf(oldPath, size, "%s.old", path);
+    if (f_rename(path, oldPath) != FR_OK) {
       // A ".old" already there may be all that a power cut left of a file
-      downloadErrorOverride =
-          f_stat(oldPath, NULL) == FR_OK
-              ? "Rename or delete the old file ending in .old first"
-              : "Cannot replace the file that has that name";
+      *error = f_stat(oldPath, NULL) == FR_OK
+                   ? "Rename or delete the old file ending in .old first"
+                   : "Cannot replace the file that has that name";
+      free(oldPath);
       return false;
     }
   }
-  FRESULT res = f_rename(filepath, finalPath);
+  FRESULT res = f_rename(partial, path);
   if (res != FR_OK) {
-    DPRINTF("Rename to %s failed: %i\n", finalPath, res);
+    DPRINTF("Rename to %s failed: %i\n", path, res);
+    *error = "Cannot rename file";
     if (replacing) {
-      f_rename(oldPath, finalPath);
+      f_rename(oldPath, path);
     }
-    return false;
-  }
-  if (replacing) {
+  } else if (replacing) {
     f_chmod(oldPath, 0, AM_RDO);
     f_unlink(oldPath);
   }
-  return true;
+  free(oldPath);
+  return res == FR_OK;
 }
 
 // Close and remove the partial file after a failed transfer so no partial or
@@ -695,15 +695,20 @@ download_err_t download_finish() {
   }
 
   // The server-provided name (Content-Disposition) wins over the URL's
-  if (!moveIntoPlace(!hasExpected && dispositionName[0] != '\0'
-                         ? dispositionName
-                         : fileUrl.filename)) {
+  char finalPath[DOWNLOAD_BUFFLINE_SIZE];
+  downloadErrorOverride = "Cannot rename file";
+  if (!buildPath(finalPath, sizeof(finalPath),
+                 !hasExpected && dispositionName[0] != '\0'
+                     ? dispositionName
+                     : fileUrl.filename,
+                 "") ||
+      !download_moveIntoPlace(filepath, finalPath,
+                              !hasExpected || expected.replace,
+                              &downloadErrorOverride)) {
     f_unlink(filepath);
-    if (downloadErrorOverride == NULL) {
-      downloadErrorOverride = "Cannot rename file";
-    }
     return DOWNLOAD_CANNOTRENAMEFILE_ERROR;
   }
+  downloadErrorOverride = NULL;
   DPRINTF("File downloaded\n");
   doneId = requestId;
 

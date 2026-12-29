@@ -1,5 +1,6 @@
 """Downloads that fail: said so, and nothing on the card is lost."""
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -34,6 +35,20 @@ class DownloadFailures(DownloadCase):
         self.assertIn(".old", self.download("SMALL.TXT")["error"])
         self.assertEqual((self.path / "SMALL.TXT").read_bytes(), b"mine")
         self.assertEqual((self.path / "SMALL.TXT.old").read_bytes(), b"older")
+
+    def test_new_file_lost_at_the_end(self):
+        # The old one, already set aside, gets its name back
+        (self.dev.dir / "www" / "SHORT.ST").write_bytes(bytes(12 << 10))
+        mine, partial = self.path / "SHORT.ST", self.path / "SHORT.ST.downloading"
+        mine.write_bytes(b"mine")
+        self.dev.get("download.cgi", folder="/" + self.name, url=self.base + "_slow/SHORT.ST")
+        end = time.monotonic() + 20
+        while not partial.exists():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.05)
+        partial.unlink()
+        self.assertNotEqual(self.dev.wait_download()["error"], "")
+        self.assertEqual({p.name: p.read_bytes() for p in self.path.iterdir()}, {"SHORT.ST": b"mine"})
 
     def test_a_folder_with_that_name(self):
         for full in (True, False):

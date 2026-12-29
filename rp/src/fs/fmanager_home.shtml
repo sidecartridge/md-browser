@@ -45,7 +45,6 @@
         // Upload in progress flag
         uploading: false,
         uploads: [],
-        uploadMethod: 'GET',
         uploadUrlDialogVisible: false,
         uploadUrlValue: '',
         uploadUrlStarting: false,
@@ -310,6 +309,11 @@
           // Paste an http/https link anywhere in the File Manager to open
           // Upload-from-URL prefilled (STORY EPIC-09).
           document.addEventListener('paste', (e) => this.handleGlobalPaste(e));
+          // A closed page leaves no half file behind
+          window.addEventListener('pagehide', () => {
+            const entry = this.uploads.find(u => u.token);
+            if (entry) fetch(`/upload_cancel.cgi?token=${encodeURIComponent(entry.token)}`, { keepalive: true });
+          });
         },
         handleGlobalPaste(e) {
           if (this.imageMode) return;  // host view only, not image-browse
@@ -426,69 +430,57 @@
             this.load(0);
             return;
           }
-          const entry = this.uploads[index];
+          const uploads = this.uploads;
+          const entry = uploads[index];
           const file = entry.file;
           const token = Math.random().toString(36).substr(2, 9);
-          entry.token = token;
-          // Start upload
-          let res = await fetch(`/upload_start.cgi?token=${encodeURIComponent(token)}` +
-            `&folder=${encodeURIComponent(this.folder)}` +
-            `&src=${encodeURIComponent(file.name)}`);
-          let result = await res.json();
-          // record preferred upload method
-          this.uploadMethod = result.method || 'GET';
-          if (result.error) {
-            this.showBanner('Upload start failed: ' + result.error, 'error');
-            this.uploading = false;
-            return;
-          }
-          const chunkSize = result.chunkSize || 512;
-          const totalChunks = Math.ceil(file.size / chunkSize);
-          for (let i = 0; i < totalChunks; i++) {
-            const blob = file.slice(i * chunkSize, (i + 1) * chunkSize);
-            if (this.uploadMethod === 'POST') {
-              // send raw binary POST; read the reply so a failed chunk is
-              // reported instead of leaving result holding upload_start's
-              // response and silently writing a truncated file
-              res = await fetch(`/upload_chunk.cgi?token=${encodeURIComponent(token)}` +
-                `&chunk=${i}`, {
-                method: 'POST',
-                body: blob
-              });
-              result = await res.json();
-            } else {
-              const buffer = await blob.arrayBuffer();
-              let binary = '';
-              new Uint8Array(buffer).forEach(b => binary += String.fromCharCode(b));
-              const b64 = btoa(binary);
-              // Upload chunk
-              res = await fetch(`/upload_chunk.cgi?token=${encodeURIComponent(token)}` +
-                `&chunk=${i}&payload=${encodeURIComponent(b64)}`);
-              result = await res.json();
+          let step = 'start';
+          // The next step, unless the user has cancelled
+          const call = async (what, args = '', options) => {
+            if (this.uploads !== uploads) throw new Error('cancelled');
+            const res = await fetch(`/upload_${what}.cgi?token=${encodeURIComponent(token)}${args}`, options);
+            const result = await res.json();
+            if (result.error) throw new Error(result.error);
+            return result;
+          };
+          try {
+            entry.token = token;
+            const { chunkSize = 512, method = 'GET' } = await call('start',
+              `&folder=${encodeURIComponent(this.folder)}&src=${encodeURIComponent(file.name)}`);
+            const totalChunks = Math.ceil(file.size / chunkSize);
+            for (let i = 0; i < totalChunks; i++) {
+              step = `chunk ${i + 1}`;
+              const blob = file.slice(i * chunkSize, (i + 1) * chunkSize);
+              if (method === 'POST') {
+                await call('chunk', `&chunk=${i}`, { method: 'POST', body: blob });
+              } else {
+                const buffer = await blob.arrayBuffer();
+                let binary = '';
+                new Uint8Array(buffer).forEach(b => binary += String.fromCharCode(b));
+                await call('chunk', `&chunk=${i}&payload=${encodeURIComponent(btoa(binary))}`);
+              }
+              entry.progress = ((i + 1) / totalChunks) * 100;
             }
-            if (result.error) {
-              this.showBanner(`Upload chunk ${i + 1} failed: ` + result.error, 'error');
+            step = 'end';
+            await call('end', `&size=${file.size}`);
+          } catch (e) {
+            if (this.uploads === uploads) {
+              this.showBanner(`Upload ${step} failed: ${e.message}`, 'error');
               this.uploading = false;
-              return;
             }
-            entry.progress = ((i + 1) / totalChunks) * 100;
-          }
-          // Finish
-          res = await fetch(`/upload_end.cgi?token=${encodeURIComponent(token)}`);
-          result = await res.json();
-          if (result.error) {
-            this.showBanner('Upload end failed: ' + result.error, 'error');
-            this.uploading = false;
+            entry.token = null;
+            // Nothing of this file stays on the card, and one that had its name is as it was
+            await fetch(`/upload_cancel.cgi?token=${encodeURIComponent(token)}`).catch(() => {});
+            this.load(0);
             return;
           }
+          entry.token = null;
           entry.progress = 100;
-          // Next file
-          this._uploadNext(index + 1);
+          if (this.uploads === uploads) this._uploadNext(index + 1);
+          else this.load(0);
         },
         cancelAll() {
-          // cancel current upload
-          const current = this.uploads.find(u => u.token);
-          if (current && current.token) fetch(`/upload_cancel.cgi?token=${encodeURIComponent(current.token)}`);
+          // The upload under way sees that its list is gone, and cancels itself
           this.uploading = false;
           this.uploads = [];
           this.showBanner('Upload cancelled.', 'warning');

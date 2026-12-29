@@ -115,6 +115,20 @@ download_poll_t download_poll(void);
 download_err_t download_finish(void);
 
 /**
+ * @brief Gives a complete file its final name. A file that already has it is
+ * set aside first and deleted last, so a power cut at any point leaves the old
+ * file, the new one or both on the card, never neither.
+ *
+ * @param partial Path of the complete file, closed. Still there on failure.
+ * @param path Path it must have.
+ * @param mayReplace Whether a file with that path may be replaced.
+ * @param error Set to what went wrong, for the user, on failure.
+ * @return true when the file is in its place.
+ */
+bool download_moveIntoPlace(const char *partial, const char *path,
+                            bool mayReplace, const char **error);
+
+/**
  * @brief Retrieves the current status of the download process.
  *
  * @return The current download_status_t representing the state.

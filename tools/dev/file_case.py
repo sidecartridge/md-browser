@@ -9,9 +9,11 @@ CHUNK = 8192  # UPLOAD_CHUNK_SIZE in fmanager_home.shtml
 
 
 class FileCase(unittest.TestCase):
+    device = {}
+
     @classmethod
     def setUpClass(cls):
-        cls.dev = Device(name=cls.__name__.lower()).start()
+        cls.dev = Device(name=cls.__name__.lower(), **cls.device).start()
         cls.addClassCleanup(cls.dev.stop)
 
     def setUp(self):
