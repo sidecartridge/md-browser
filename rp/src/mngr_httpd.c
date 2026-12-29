@@ -2657,7 +2657,7 @@ static void free_post_chunk_state(post_chunk_state_t *st) {
   st->had_error = false;
 }
 
-// Forget the chunk an upload was receiving: what still arrives is refused.
+// Forget the chunk an upload was receiving: what still arrives is dropped.
 static void free_chunk_of_upload(const upload_ctx_t *ctx) {
   for (int i = 0; i < MAX_UPLOAD_CONTEXTS; i++) {
     if (post_chunk_states[i].in_use && post_chunk_states[i].ctx == ctx) {
@@ -3820,21 +3820,18 @@ err_t httpd_post_begin(void *connection, const char *uri,
         ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
         // seek to correct offset
         FRESULT fr = f_lseek(&ctx->file, (DWORD)(chunk * UPLOAD_CHUNK_SIZE));
-        if (fr != FR_OK) {
+        post_chunk_state_t *st = alloc_post_chunk_state(connection, ctx);
+        if (st && fr != FR_OK) {
           DPRINTF("POST begin: f_lseek failed: %d\n", fr);
-          return ERR_VAL;
+          st->had_error = true;
+          ctx->error = upload_write_error(fr);
         }
-        if (!alloc_post_chunk_state(connection, ctx)) {
-          DPRINTF("POST begin: no state available\n");
-          return ERR_VAL;
-        }
-        // allow immediate receive
-        *post_auto_wnd = 1;
-        return ERR_OK;
       }
-      // Without a page to answer with, lwIP closes the connection in silence
-      strcpy(json_buff, "{\"error\":\"" UPLOAD_ENDED "\"}");
-      (void)snprintf(response_uri, response_uri_len, "%s", "/json.shtml");
+      // A chunk that is refused is received to its end too, and the error is the
+      // answer. An answer before that is lost: lwIP then resets the connection
+      // when more of the chunk arrives, and the browser drops what it had.
+      *post_auto_wnd = 1;
+      return ERR_OK;
     }
   }
   return ERR_VAL;
@@ -3844,7 +3841,7 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
   if (!p) return ERR_VAL;
   // Write binary chunk data directly to file
   post_chunk_state_t *st = find_post_chunk_state(connection);
-  if (st && st->ctx) {
+  if (st && st->ctx && !st->had_error) {
     st->ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
     UINT written;
     // p->payload may be chained; write each segment
@@ -3856,17 +3853,12 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
         st->ctx->error = upload_write_error(fr);
         DPRINTF("POST receive: write failed fr=%d written=%u len=%u\n", fr,
                 (unsigned)written, (unsigned)q->len);
-        pbuf_free(p);
-        return ERR_VAL;
+        break;
       }
     }
-    pbuf_free(p);
-    return ERR_OK;
   }
-  // If the connection is not valid, return an error
-  DPRINTF("POST data received for invalid connection\n");
   pbuf_free(p);
-  return ERR_VAL;
+  return ERR_OK;
 }
 
 void httpd_post_finished(void *connection, char *response_uri,

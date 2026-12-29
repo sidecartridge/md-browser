@@ -100,10 +100,10 @@ class Uploads(FileCase):
         self.assertTrue(self.dev.get("upload_end.cgi", token="B3")["error"])
         self.ok(self.dev.get("upload_cancel.cgi", token="B4"))
 
-    def half_a_piece(self, token):
+    def half_a_piece(self, token, n=0):
         lost = socket.create_connection(("127.0.0.1", self.dev.port), timeout=10)
         self.addCleanup(lost.close)
-        lost.sendall(f"POST /upload_chunk.cgi?token={token}&chunk=0 HTTP/1.1\r\nHost: x\r\nContent-Length: 8192\r\n\r\n".encode()
+        lost.sendall(f"POST /upload_chunk.cgi?token={token}&chunk={n} HTTP/1.1\r\nHost: x\r\nContent-Length: 8192\r\n\r\n".encode()
                      + b"o" * 3000)
         time.sleep(0.2)
         return lost
@@ -120,6 +120,20 @@ class Uploads(FileCase):
         self.chunk("H2", 0, b"new")
         self.ok(self.dev.get("upload_end.cgi", token="H2", size=3))
         self.assertEqual(self.files(), {"A.BIN": b"new"})
+
+    def test_refused_when_all_has_arrived(self):
+        # Before that, the rest of the piece meets a closed connection, and a browser loses the answer
+        self.ok(self.start("E1"))
+        for token, n, says in (("NOBODY", 0, b"started again"), ("E1", (3 << 20) // CHUNK, b"microSD")):
+            piece = self.half_a_piece(token, n)
+            piece.settimeout(1)
+            with self.assertRaises(TimeoutError, msg=token):
+                piece.recv(4096)
+            piece.sendall(b"o" * 5192)
+            piece.settimeout(10)
+            self.assertIn(says, piece.recv(4096))
+        self.ok(self.dev.get("upload_cancel.cgi", token="E1"))
+        self.assertEqual(self.files(), {})
 
     def test_lost_connections(self):
         # As many as there are places, each silent half way through a piece
