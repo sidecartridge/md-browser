@@ -2,7 +2,7 @@
 """Flash, restart and read the board through the Debug Probe.
 
     tools/dev/swd.py program ELF                  # the app's flash area only, then restart
-    tools/dev/swd.py running ELF [--timeout S]    # wait until the RP runs this ELF
+    tools/dev/swd.py running ELF [--timeout S]    # wait until the app has started, and not Booster
     tools/dev/swd.py reset                        # restart it, both cores together
     tools/dev/swd.py read ADDRESS LENGTH OUTFILE  # without stopping it
 
@@ -10,7 +10,9 @@ Never OpenOCD's own `program`, `reset` or `verify`: see chip_reset(), quiesce_co
 openocd_command(). A dump of the whole flash holds the Wi-Fi password: never share or commit one.
 OpenOCD is $OPENOCD or the one on the PATH; its scripts, $PICO_OPENOCD_PATH or its own tcl/ folder.
 
-Exit codes: 0 done, 1 failed, 2 wrong usage, 3 the RP does not run the ELF.
+`program` compares what it wrote with the ELF. `running` can't tell two builds of the app apart.
+
+Exit codes: 0 done, 1 failed, 2 wrong usage, 3 the app does not run.
 From md-microfirmware-template's tools/dev/swd.py (6ae61ed), without what reads its menu and commands.
 """
 from __future__ import annotations
@@ -32,6 +34,8 @@ DHCSR_RELEASE = 0xA05F0000  # DBGKEY; clears C_HALT and C_DEBUGEN
 CORES = ("rp2040.core0", "rp2040.core1")
 # FLASH and ROM_TEMP in rp/src/memmap_rp.ld: Booster and every setting are above
 APP_FLASH = (0x10000000, 0x10120000)
+VECTORS = 0x10000100  # after the second-stage boot loader
+RAM = 0x20000000
 PSM_WDSEL = 0x40010008
 PSM_WDSEL_ALL_BUT_OSCILLATORS = 0x0001FFFC
 WATCHDOG_CTRL = 0x40058000
@@ -122,42 +126,42 @@ def read_memory(address: int, length: int) -> bytes:
     return data
 
 
-def elf_symbols(elf: str, *names: str) -> dict[str, tuple[int, int]]:
-    """Address and size of each named symbol present in the ELF."""
-    nm = shutil.which("arm-none-eabi-nm")
-    if not nm:
-        raise SwdError("arm-none-eabi-nm not on PATH")
-    out = subprocess.run([nm, "-S", elf], capture_output=True, text=True,
-                         check=True).stdout
-    found = {}
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and parts[3] in names:
-            found[parts[3]] = (int(parts[0], 16), int(parts[1], 16))
-        elif len(parts) == 3 and parts[2] in names:
-            found.setdefault(parts[2], (int(parts[0], 16), 0))
+def segments(elf: str) -> list[tuple[int, bytes]]:
+    """Address in flash and bytes of each piece that the ELF loads."""
+    with open(elf, "rb") as f:
+        data = f.read()
+    if data[:6] != b"\x7fELF\x01\x01":
+        raise SwdError(f"{elf} is not an ELF for the RP2040")
+    table, size, count = (struct.unpack_from("<I", data, 28)[0],
+                          *struct.unpack_from("<HH", data, 42))
+    found = []
+    for n in range(count):
+        kind, offset, _, at, length = struct.unpack_from("<5I", data, table + n * size)
+        if kind == 1 and length:
+            found.append((at, data[offset:offset + length]))
     return found
 
 
 def cmd_running(args: argparse.Namespace) -> int:
-    # boot2 points VTOR at the flash vector table before the firmware starts,
-    # at the same address in every build; the SDK's runtime init then moves it
-    # to RAM. Only the RAM table proves this firmware got past its startup.
-    syms = elf_symbols(args.elf, "ram_vector_table", "__vectors")
-    table = syms.get("ram_vector_table") or syms.get("__vectors")
-    if not table:
-        raise SwdError(f"{args.elf} has no vector table symbol")
-    tables = {table[0]}
+    # The SDK's start-up copies the vector table to the start of RAM. Its second
+    # word is where the firmware started: Booster's is another one.
+    start = next((struct.unpack_from("<I", data, VECTORS + 4 - at)[0]
+                  for at, data in segments(args.elf)
+                  if at <= VECTORS and VECTORS + 8 <= at + len(data)), None)
+    if start is None:
+        raise SwdError(f"{args.elf} has no vector table at 0x{VECTORS:08x}")
     deadline = time.monotonic() + args.timeout
     last = "no answer"
     while True:
         try:
             vtor = read_word(VTOR)
             halted = read_word(DHCSR) & DHCSR_S_HALT
-            if vtor in tables and not halted:
-                print(f"running: VTOR 0x{vtor:08x}")
+            began = read_word(RAM + 4) if vtor == RAM else 0
+            if began == start and not halted:
+                print(f"running, started at 0x{start:08x}")
                 return 0
-            last = f"VTOR 0x{vtor:08x}" + (", core 0 halted" if halted else "")
+            last = f"VTOR 0x{vtor:08x}, started at 0x{began:08x}" + (
+                ", core 0 halted" if halted else "")
         except SwdError as exc:
             last = str(exc)
         if time.monotonic() >= deadline:
@@ -231,19 +235,8 @@ def quiesce_commands() -> list[str]:
 
 def outside_app(elf: str) -> list[str]:
     """What the ELF would write outside the app's own flash."""
-    with open(elf, "rb") as f:
-        data = f.read()
-    if data[:6] != b"\x7fELF\x01\x01":
-        raise SwdError(f"{elf} is not an ELF for the RP2040")
-    at, size, count = (struct.unpack_from("<I", data, 28)[0],
-                       *struct.unpack_from("<HH", data, 42))
-    found = []
-    for n in range(count):
-        kind, _, _, address, length = struct.unpack_from("<5I", data, at + n * size)
-        if kind == 1 and length and not (
-                APP_FLASH[0] <= address and address + length <= APP_FLASH[1]):
-            found.append(f"0x{address:08x} ({length} bytes)")
-    return found
+    return [f"0x{at:08x} ({len(data)} bytes)" for at, data in segments(elf)
+            if at < APP_FLASH[0] or at + len(data) > APP_FLASH[1]]
 
 
 def cmd_program(args: argparse.Namespace) -> int:

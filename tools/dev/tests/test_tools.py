@@ -33,7 +33,7 @@ class Board(unittest.TestCase):
     def test_only_the_apps_flash_is_written(self):
         def elf(*segments):
             head = b"\x7fELF\x01\x01\x01" + bytes(9) + struct.pack("<2H5I6H", 2, 40, 1, 0, 52, 0, 0, 52, 32, len(segments), 0, 0, 0)
-            return head + b"".join(struct.pack("<8I", 1, 0, 0x20000000, at, size, size, 5, 4096) for at, size in segments)
+            return head + b"".join(struct.pack("<8I", 1, 0, 0x20000000, at, size, size, 5, 4096) for at, size in segments) + bytes(1 << 20)
         with tempfile.NamedTemporaryFile() as f:
             for segments, outside in ((((0x10000000, 0xDAE38), (0x20040000, 0)), 0), (((0x10000000, 256), (0x10120000, 256)), 1),
                                       (((0x1011FF00, 512),), 1), (((0x101FF000, 4096),), 1)):
