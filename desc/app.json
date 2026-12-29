@@ -1,7 +1,7 @@
 {
   "uuid": "<APP_UUID>",
   "name": "File and Download manager",
-  "description": "Browse and download floppy image collections right from the repository or custom locations <a target='_blank' rel='noopener noreferrer' href='https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/browser/'>Learn how</a>",
+  "description": "Find Atari ST games and download their disks to the microSD card, and manage its files from your browser. <a target='_blank' rel='noopener noreferrer' href='https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/browser/'>Learn how</a>",
   "image": "https://raw.githubusercontent.com/sidecartridge/md-browser/main/icon.png",
   "tags": [
     "Catalogs",

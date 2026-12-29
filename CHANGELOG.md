@@ -1,5 +1,33 @@
 # Changelog
 
+## v3.0.0 (DATE) - A new Floppy DB
+
+The Floppy DB is now a list of games instead of a list of disks. It reads the same collection as the Games Console: more than 2,700 games, tested on an ST and an STE, nearly all with pictures.
+
+### New features
+- Browse the games by letter, with a picture of each, or search them by title, publisher or disk ("Automation 453").
+- Open a game to see its screens, whether it works on an ST and an STE, how to start it from the crackers' menu, its disks, and the other games on them.
+- Download all the disks of a game at once, into the folder you choose, while you look at other games.
+- **New** lists the latest homebrew.
+
+### Changes
+- **The list has changed.** The disks are no longer the old database's. About 240 of its 1,421 disks are not in the new collection, nearly all because their games are on another disk that works better. The disks you have on your card stay as they are.
+- Disks are saved as `.st.rw`, so that games can save on them in the Drives Emulator.
+- A file that is already on the card is never replaced without asking in the Floppy DB, because it may hold your saved games.
+- Replacing a file, by upload or download, needs room on the card for the old and the new one until it ends.
+
+### Fixes
+- A download that fails no longer deletes or damages a file with the same name on the card, and a download cut half way is no longer reported as complete.
+- An upload that fails or is cancelled no longer costs you the file with the same name on the card, and leaves no half file. Cancel now ends the file being uploaded, not the first of the list.
+- File names that are too long are refused, instead of being cut to a name that another file may have.
+- A failed download says why.
+- Every disk of the Floppy DB is checked after it arrives, and is only saved if it is right.
+- HTTPS downloads work with more sites, GitHub's release files among them.
+- The details window of the File Manager no longer causes errors in the browser's console.
+- Fixed writes and reads outside the app's own memory when it starts and when it saves its settings.
+
+---
+
 ## v2.1.1 (2026-07-30) - Upload stability fix
 
 This patch release fixes a serious regression introduced in v2.1.0: uploading several files in one go stopped the device after roughly 2 MB, and only a board reset brought it back. Uploads are also noticeably faster.
