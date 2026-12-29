@@ -2,55 +2,14 @@
 import io
 import os
 import sys
-import time
 import unittest
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from emu import Device  # noqa: E402
+from file_case import CHUNK, FileCase  # noqa: E402
 
-CHUNK = 8192  # UPLOAD_CHUNK_SIZE in fmanager_home.shtml
-
-
-class Files(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.dev = Device(name="files").start()
-        cls.addClassCleanup(cls.dev.stop)
-
-    def setUp(self):
-        # A folder of its own on the card for each test
-        self.name = self._testMethodName.upper()[5:]
-        self.folder = "/" + self.name
-        self.path = self.dev.sd / self.name
-        self.path.mkdir()
-
-    def names(self, folder=None):
-        items = self.dev.get("ls.cgi", folder=folder or self.folder)
-        return sorted(item["n"] for item in items if "n" in item)
-
-    def ok(self, answer):
-        self.assertFalse(answer.get("error"), answer)
-
-    def wait(self, status, limit=20):
-        end = time.monotonic() + limit
-        while True:
-            answer = self.dev.get(status)
-            if answer.get("status") in ("completed", "failed", "cancelled"):
-                self.assertEqual(answer["status"], "completed", answer)
-                return
-            self.assertLess(time.monotonic(), end, answer)
-            time.sleep(0.05)
-
-    def upload(self, name, data, token="T1"):
-        answer = self.dev.get("upload_start.cgi", token=token, folder=self.folder, src=name)
-        self.ok(answer)
-        for n, at in enumerate(range(0, len(data), CHUNK)):
-            body = self.dev.raw("upload_chunk.cgi", data=data[at:at + CHUNK], token=token, chunk=n)
-            self.assertNotIn(b"error", body, f"chunk {n}")
-        self.ok(self.dev.get("upload_end.cgi", token=token))
-
+class Files(FileCase):
     def test_list(self):
         (self.path / "GAME.ST").write_bytes(b"x" * 100)
         (self.path / "Long name (1).st.rw").write_bytes(b"")
@@ -125,9 +84,13 @@ class Files(unittest.TestCase):
         self.assertEqual((self.path / "TO" / "A.ST").read_bytes(), data)
 
     def test_outside_the_card(self):
-        for folder in ("/../..", "/" + self.name + "/../../.."):
-            answer = self.dev.raw("ls.cgi", folder=folder)
-            self.assertNotIn(b"log.txt", answer)
+        # Seen in the firmware's own words: EmuMD's card has a guard of its own
+        for folder in ("/../..", f"/{self.name}/../..", f"/{self.name}/a..b"):
+            before = len(self.dev.log())
+            self.assertEqual(self.dev.get("ls.cgi", folder=folder), [])
+            self.assertIn("Invalid folder parameter", self.dev.log()[before:], folder)
+        self.assertTrue(self.dev.get("mkdir.cgi", folder=self.folder, src="../OUT")["error"])
+        self.assertEqual(self.names(), [])
 
 
 if __name__ == "__main__":
