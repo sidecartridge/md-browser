@@ -16,10 +16,18 @@
 #include "hardware/dma.h"
 #include "hardware/structs/xip_ctrl.h"
 
+#if defined(EMUMD)
+// EmuMD (the firmware built for a host computer) has no XIP streaming DMA
+#define COPY_FIRMWARE_TO_RAM(emulROM, emulROM_length)     \
+  do {                                                    \
+    COPY_FIRMWARE_TO_RAM_MEMCPY(emulROM, emulROM_length); \
+  } while (0)
+#else
 #define COPY_FIRMWARE_TO_RAM(emulROM, emulROM_length)  \
   do {                                                 \
     COPY_FIRMWARE_TO_RAM_DMA(emulROM, emulROM_length); \
   } while (0)
+#endif
 
 #define ERASE_FIRMWARE_IN_RAM()                                \
   do {                                                         \
