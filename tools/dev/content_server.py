@@ -103,7 +103,8 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
                 log_file.write(line + "\n"); log_file.flush()
 
         def end_headers(self) -> None:
-            self.send_header("Access-Control-Allow-Origin", "*")
+            if self.headers.get("Origin"):  # only then, as the public host
+                self.send_header("Access-Control-Allow-Origin", "*")
             super().end_headers()
 
         def headers_only(self, code: int, length: int, ctype: str) -> None:

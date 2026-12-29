@@ -64,7 +64,10 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
     const target = hosts[key] || hosts[port80];
     if (target) {
       try {
-        const got = await fetch(target + url.pathname + url.search);
+        // With the origin the browser would give: some hosts only allow
+        // pages to read an answer when it is there.
+        const origin = request.headers.Origin || await page.eval('location.origin');
+        const got = await fetch(target + url.pathname + url.search, { headers: { Origin: origin } });
         const headers = [...got.headers].filter(([n]) => !/^(content-length|connection|transfer-encoding)$/i.test(n))
           .map(([name, value]) => ({ name, value }));
         const body = Buffer.from(await got.arrayBuffer()).toString('base64');

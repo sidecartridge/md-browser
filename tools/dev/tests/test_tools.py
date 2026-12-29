@@ -60,7 +60,8 @@ class Content(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         base = f"http://127.0.0.1:{server.server_address[1]}/"
-        with urllib.request.urlopen(base + "v2/console/CATALOG.BIN") as answer:
+        asked = urllib.request.Request(base + "v2/console/CATALOG.BIN", headers={"Origin": "http://page.test"})
+        with urllib.request.urlopen(asked) as answer:
             self.assertEqual(answer.headers["Access-Control-Allow-Origin"], "*")
             self.assertEqual(answer.read(), self.read("CATALOG.BIN"))
         with self.assertRaises(urllib.error.HTTPError) as err:

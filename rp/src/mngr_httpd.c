@@ -792,7 +792,7 @@ static const char *ssi_tags[] = {
     "SFCNFGRB",  // 15 - Safe Config Reboot
     "SDBDRTKB",  // 16 - SD Card Baud Rate
     "APPSURL",   // 17 - Apps Catalog URL
-    "PLHLDR9",   // 18 - Placeholder 9
+    "STORE",     // The public storage's address
     "PLHLDR10",  // 19 - Placeholder 10
     "PLHLDR11",  // 20 - Placeholder 11
     "PLHLDR12",  // 21 - Placeholder 12
@@ -3898,6 +3898,20 @@ static u16_t ssi_handler(int iIndex, char *pcInsert, int iInsertLen
       printed = snprintf(pcInsert, iInsertLen, "%s (%s-%s)", BROWSER_TITLE,
                          RELEASE_VERSION, RELEASE_DATE);
 #endif
+      break;
+    }
+    case 17: /* STORE */
+    {
+      // It goes inside a script: only what an address needs
+      SettingsConfigEntry *host =
+          settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_HOST);
+      const char *base = host != NULL ? host->value : "";
+      if (strncmp(base, "http", 4) != 0 ||
+          strspn(base, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                       "0123456789:/._-") != strlen(base)) {
+        base = ACONFIG_HOST_DEFAULT;
+      }
+      printed = snprintf(pcInsert, iInsertLen, "%s", base);
       break;
     }
     default: {

@@ -8,7 +8,7 @@ on 24 disk sets, with drawn title screens and disks of random bytes. No real
 game, picture or disk is in it, so it can go anywhere. The same bytes every
 time. It holds on purpose: sets of 1 to 5 disks, sets shared by several games,
 a game on its set's second disk, labels FAT refuses, games without picture,
-publisher or year, and letters with no games.
+publisher or year, letters with no games, and 12 new games.
 """
 import random
 import struct
@@ -111,6 +111,10 @@ def build(out):
                 + b"".join(records))
         index += struct.pack("<HHII", len(records), 128, len(data), write(f"INDEX/{letter}.IDX", data))
     write("CATALOG.BIN", b"MDCC" + struct.pack("<HHII", 5, 27, 7, 1798502400) + index + bytes(44))
+    # The newest homebrew, newest first
+    fresh = b"".join(struct.pack("<IIB3x", struct.unpack_from("<I", r)[0], 1798502400 - 86400 * 9 * (n // 2), ord(l))
+                     for n, (l, r) in enumerate(sorted(games[::5], key=lambda g: struct.unpack_from("<I", g[1]))))
+    write("NEW.IDX", b"MDCN" + struct.pack("<HHHHII12x", 1, len(fresh) // 12, 12, 0, 7, crc(fresh)) + fresh)
     return len(games), len(sets)
 
 

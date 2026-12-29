@@ -1,0 +1,149 @@
+// The storage's reader (rp/src/fs/store.js), without a page: against the
+// made-up storage, damaged files, and real files when they are there.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const Store = createRequire(import.meta.url)(join(ROOT, 'rp/src/fs/store.js'));
+const dir = mkdtempSync(join(tmpdir(), 'md-browser-store-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+execFileSync('python3', [join(ROOT, 'tools/dev/make_content.py'), dir]);
+
+// fetch() over a folder; change(path, bytes) may damage an answer
+function serve(root, change = (_, b) => b) {
+  const asked = [];
+  globalThis.fetch = async (url, options) => {
+    const path = new URL(url).pathname;
+    asked.push(path + (options?.cache ? ` ${options.cache}` : ''));
+    const file = join(root, path);
+    let bytes = existsSync(file) ? Uint8Array.from(readFileSync(file)) : null;
+    bytes = change(path, bytes, asked);
+    if (bytes === 'down') throw new TypeError('Failed to fetch');
+    return bytes ? new Response(bytes) : new Response('no', { status: 404 });
+  };
+  return asked;
+}
+const BASE = 'http://storage.test/v2';
+const kind = k => e => e.kind === k;
+const put = (bytes, at, ...values) => { bytes.set(values, at); return bytes; };
+
+test('checksums as the storage computes them', () => {
+  assert.equal(Store.crc32(new TextEncoder().encode('123456789')), 0xCBF43926);
+});
+
+test('loads every game', async () => {
+  const asked = serve(dir), steps = [];
+  const { games, serial, fresh } = await Store.load(BASE, (done, total) => steps.push([done, total]));
+  assert.equal(games.length, 60);
+  assert.equal(serial, 7);
+  assert.deepEqual(steps.at(-1), [27, 27]);
+  assert.equal(asked.length, 29);
+  assert.equal(fresh.length, 12);
+  assert.ok(fresh.every((e, i) => i === 0 || fresh[i - 1].date >= e.date));
+  const odd = games.find(g => g.title.includes('<b>'));
+  assert.equal(odd.letter, '0');
+  assert.equal(odd.title, '3 Coins & <b>Tags</b>');
+});
+
+test('reads all the files of every game', async () => {
+  serve(dir);
+  const { games } = await Store.load(BASE);
+  for (const game of games) {
+    if (game.pic !== null) {
+      const p = await Store.read(BASE + Store.picturePath(game), b => Store.parsePicture(b, game.pic));
+      assert.equal(p.rgba.length, 256000);
+      assert.equal(p.rgba[3], 255);
+    }
+    if (game.txt !== null) {
+      const t = await Store.read(BASE + Store.textPath(game), b => Store.parseText(b, game.txt));
+      assert.match(t.steps, /^Open MENU\.PRG on the desktop, press \d, then Space\.$/);
+    }
+    const disks = await Store.read(BASE + Store.setPath(game), b => Store.parseSet(b, game.set, game.disks, game.setCrc));
+    assert.equal(disks.length, game.disks);
+    for (const disk of disks) {
+      const bytes = readFileSync(join(dir, 'v2', disk.path));
+      assert.deepEqual([bytes.length, Store.crc32(bytes)], [disk.size, disk.crc]);
+      assert.match(Store.cardName(disk.label), /^[^\\/:*?"<>|]+\.st\.rw$/);
+    }
+  }
+});
+
+test('a newer layout is told apart from damage', async () => {
+  serve(dir, (path, b) => path.endsWith('CATALOG.BIN') ? put(b, 4, 6) : b);
+  await assert.rejects(Store.load(BASE), kind('layout'));
+  serve(dir, (path, b) => path.endsWith('/K.IDX') ? put(b, 4, 3) : b);
+  await assert.rejects(Store.load(BASE), kind('layout'));
+});
+
+test('no answer, an error page, and damaged files', async () => {
+  serve(dir, () => 'down');
+  await assert.rejects(Store.load(BASE), kind('network'));
+  serve(dir, () => null);
+  await assert.rejects(Store.load(BASE), kind('network'));
+  serve(dir, () => new TextEncoder().encode('<html>Please sign in</html>'));
+  await assert.rejects(Store.load(BASE), kind('damaged'));
+  serve(dir, (path, b) => path.endsWith('/A.IDX') ? b.slice(0, -1) : b);
+  await assert.rejects(Store.load(BASE), kind('damaged'));
+});
+
+test('an index kept from an earlier publication is asked for again', async () => {
+  const asked = serve(dir, (path, b, all) => path.endsWith('/A.IDX') && !all.at(-1).endsWith('reload') ? put(b, 20, 65) : b);
+  assert.equal((await Store.load(BASE)).games.length, 60);
+  assert.ok(asked.includes('/v2/console/INDEX/A.IDX reload'));
+});
+
+test('the list of new games is optional', async () => {
+  const file = readFileSync(join(dir, 'v2/console/NEW.IDX'));
+  const cases = {
+    missing: () => null, cut: b => b.slice(0, -1), short: b => b.slice(0, 20), empty: () => new Uint8Array(),
+    'another serial': b => put(b, 12, 9), 'another version': b => put(b, 4, 2), checksum: b => put(b, 40, 9, 9),
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    serve(dir, (path, b) => path.endsWith('NEW.IDX') ? change(b) : b);
+    const { games, fresh } = await Store.load(BASE);
+    assert.deepEqual([games.length, fresh.length], [60, 0], name);
+  }
+  // One entry whose game is not in its index: the rest stays
+  serve(dir, (path, b) => {
+    if (!path.endsWith('NEW.IDX')) return b;
+    put(b, 32, 1, 2, 3, 4);
+    new DataView(b.buffer).setUint32(16, Store.crc32(b.subarray(32)), true);
+    return b;
+  });
+  assert.equal((await Store.load(BASE)).fresh.length, (file.length - 32) / 12 - 1);
+});
+
+test('search', async () => {
+  const game = (title, disk = '', publisher = '') => ({ title, disk, publisher });
+  const games = [game('Xenon 2: Megablast', 'Automation 45', 'Image Works'), game('Xenon', 'Automation 453'),
+    game('The Curse of Xenon', 'Medway 4'), game("Zak's Quest", 'Pompey 45'), game('Déjà Vu')];
+  const found = q => Store.search(games, q).map(g => g.title);
+  assert.deepEqual(found('xenon'), ['Xenon', 'Xenon 2: Megablast', 'The Curse of Xenon']);
+  assert.deepEqual(found('Automation 45'), ['Xenon 2: Megablast', 'Xenon']);
+  assert.deepEqual(found('zaks'), ["Zak's Quest"]);
+  assert.deepEqual(found('deja'), ['Déjà Vu']);
+  assert.deepEqual(found('image mega'), ['Xenon 2: Megablast']);
+  assert.deepEqual(found('enon'), []);
+  assert.deepEqual(found(' - '), []);
+});
+
+test('names for the card', () => {
+  assert.equal(Store.cardName('Automation 453 A'), 'Automation 453 A.st.rw');
+  assert.equal(Store.cardName('Zork 1/2: Why?'), 'Zork 1-2- Why-.st.rw');
+  assert.equal(Store.cardName(' .Dots. '), 'Dots.st.rw');
+});
+
+const real = join(ROOT, 'emu/content');
+test('the real catalogue', { skip: !existsSync(join(real, 'v2/console/CATALOG.BIN')) }, async () => {
+  serve(real);
+  const { games } = await Store.load(BASE);
+  assert.ok(games.length > 2000);
+  assert.equal(new Set(games.map(g => g.id)).size, games.length);
+  assert.ok(Store.search(games, 'automation 453').every(g => g.disk.startsWith('Automation 453')));
+});
