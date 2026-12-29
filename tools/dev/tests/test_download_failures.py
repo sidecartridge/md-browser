@@ -49,6 +49,15 @@ class DownloadFailures(DownloadCase):
                 p.unlink()
             folder.rmdir()
 
+    def test_folder_too_long(self):
+        deep = self.path / ("d" * 120) / ("e" * 105)
+        deep.mkdir(parents=True)
+        folder = "/" + str(deep.relative_to(self.dev.sd))
+        self.assertGreater(len(folder), 230)
+        self.dev.get("download.cgi", folder=folder, url=self.base + "SMALL.TXT")
+        self.assertIn("too long", self.dev.wait_download()["error"])
+        self.assertEqual(list(deep.iterdir()), [])
+
     def test_no_host(self):
         self.assertNotEqual(self.download("X.ST", base="http:///")["error"], "")
         self.assertEqual(list(self.path.iterdir()), [])

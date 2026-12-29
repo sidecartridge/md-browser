@@ -2225,11 +2225,16 @@ static const char *cgi_store_get(int iIndex, int iNumParams, char *pcParam[],
                         !has_crc)) {
     error = "bad request";
   }
-  if (error == NULL && !wanted.replace) {
+  if (error == NULL) {
+    FILINFO there;
     int len = snprintf(value, sizeof(value), "%s/%s", folder, wanted.name);
     if (len >= (int)sizeof(value)) {
       error = "The folder and the file name are too long";
-    } else if (f_stat(value, NULL) == FR_OK) {
+    } else if (f_stat(value, &there) != FR_OK) {
+      // The name is free
+    } else if (there.fattrib & AM_DIR) {
+      error = "A folder already has that name";
+    } else if (!wanted.replace) {
       strcpy(json_buff,
              "{\"error\":\"A file with that name already exists\","
              "\"exists\":true}");
