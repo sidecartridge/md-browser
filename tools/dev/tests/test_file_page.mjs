@@ -114,5 +114,5 @@ test('Contribute opens its window here too', async () => {
 
 test('loads without errors, and nothing from outside', () => {
   assert.deepEqual([...new Set(page.errors)], []);
-  assert.deepEqual(page.leaks, []);
+  assert.deepEqual(page.leaks, [], `from outside: ${page.leaks.join(', ')}\nfailed before: ${page.failed.join('\n')}`);
 });

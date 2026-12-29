@@ -51,12 +51,13 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
   await new Promise((done, fail) => { ws.onopen = done; ws.onerror = fail; });
 
   let next = 0;
-  const waiting = new Map(), page = { errors: [], leaks: [], requests: [] };
+  const waiting = new Map(), page = { errors: [], leaks: [], requests: [], failed: [] };
   const send = (method, params = {}) => new Promise((done, fail) => {
     waiting.set(++next, { done, fail, method });
     ws.send(JSON.stringify({ id: next, method, params }));
   });
 
+  const asked = new Map();  // the addresses, for what failed
   const closed = new AbortController();  // ends what a server never answers
   async function answer({ requestId, request }) {
     const url = new URL(request.url);
@@ -88,8 +89,9 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
     } else if (['127.0.0.1', 'localhost'].includes(url.hostname) || !url.protocol.startsWith('http')) {
       return await send('Fetch.continueRequest', { requestId });
     }
+    // Refused when the page has been left meanwhile: its fonts, given up, ask for their second choice
+    await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
     page.leaks.push(request.url);
-    return await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
   }
 
   ws.onmessage = ({ data }) => {
@@ -99,7 +101,9 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
       waiting.delete(m.id);
       return m.error ? w.fail(new Error(`${w.method}: ${m.error.message}`)) : w.done(m.result);
     }
-    if (m.method === 'Fetch.requestPaused') answer(m.params).catch(() => {});
+    if (m.method === 'Fetch.requestPaused') answer(m.params).catch(error => page.failed.push(`${m.params.request.url}: ${error.message}`));
+    if (m.method === 'Network.requestWillBeSent') asked.set(m.params.requestId, m.params.request.url);
+    if (m.method === 'Network.loadingFailed') page.failed.push(`${asked.get(m.params.requestId)}: ${m.params.errorText}${m.params.canceled ? ', given up by the page' : ''}`);
     if (m.method === 'Runtime.exceptionThrown') {
       const d = m.params.exceptionDetails;
       page.errors.push(d.exception?.description || d.text);
@@ -110,6 +114,7 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
   };
   await send('Page.enable');
   await send('Runtime.enable');
+  await send('Network.enable');
   await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
 
