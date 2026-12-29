@@ -7,6 +7,7 @@
 bool usb_mass_init(void);
 static inline void usb_mass_poll(void) {}
 static inline void usb_mass_stop(void) {}
+static inline bool usb_mass_card_changed(void) { return false; }
 static inline void tud_task(void) {}
 
 #endif

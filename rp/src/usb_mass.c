@@ -46,6 +46,8 @@ static bool write_failed = false;
 #define USB_MASS_WRITE_IDLE_US 200000
 static bool write_open = false;
 static uint32_t write_open_at;
+// The computer has written to the card since the app last mounted it
+static bool host_wrote = false;
 
 static bool usb_mass_range_valid(uint32_t lba, uint32_t offset,
                                  uint32_t bufsize) {
@@ -196,6 +198,7 @@ static int32_t usb_mass_write_chunked(uint8_t lun, uint32_t lba,
   }
   chunk_state = CHUNK_EMPTY;
   read_ahead_wanted = false;
+  host_wrote = true;
 
   if (usb_mass_chunk_aligned(offset, bufsize)) {
     // TinyUSB reuses its buffer for the next chunk as soon as this returns.
@@ -266,6 +269,12 @@ static int32_t usb_mass_write_chunked(uint8_t lun, uint32_t lba,
 }
 
 bool usb_mass_get_mounted(void) { return mounted && !ejected; }
+
+bool usb_mass_card_changed(void) {
+  if (!host_wrote || usb_mass_get_mounted()) return false;
+  host_wrote = false;
+  return true;
+}
 
 bool usb_mass_init() {
   DPRINTF("CFG_TUD_MAX_SPEED: %d\n", CFG_TUD_MAX_SPEED);

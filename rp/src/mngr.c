@@ -446,6 +446,12 @@ int mngr_init() {
       DPRINTF("USB mass storage disconnected\n");
     }
 
+    if (usb_mass_card_changed()) {
+      // FatFs remembers sectors of the card, and would write them back over
+      // what the computer changed. A file open now ends with an error.
+      f_mount(&fs, "0:", 0);  // read again at the next use
+    }
+
     if (usbInitialized) {
       tud_task();  // tinyusb device task
       usb_mass_poll();
@@ -521,6 +527,9 @@ int mngr_init() {
       stx_job_poll();
     }
   }
+
+  // Booster finds no card if a write is left open
+  if (usbInitialized) usb_mass_stop();
 
 #define SLEEP_LOOP_MS 1000
   select_setResetCallback(NULL);      // Disable the reset callback

@@ -41,6 +41,8 @@ bool usb_mass_start(void);
 // When the cable goes out: the next usb_mass_init() starts again
 void usb_mass_stop(void);
 bool usb_mass_get_mounted(void);
+// Once, when a computer that wrote to the card has let it go: mount it again
+bool usb_mass_card_changed(void);
 // Call right after every tud_task(): writes the chunk the host just sent and
 // reads ahead the next one, while USB transfers in the background.
 void usb_mass_poll(void);
