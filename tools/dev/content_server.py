@@ -141,7 +141,7 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
         def do_GET(self):
             started = time.monotonic()
             url = urllib.parse.urlsplit(self.path)
-            path = urllib.parse.unquote(url.path).lstrip("/")
+            path = urllib.parse.unquote(url.path).lstrip("/").replace("\0", "")
             if path == "_knobs":
                 query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
                 try:
@@ -168,7 +168,7 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
             if failure == "_redirect":
                 target = "/" + path if head == "_redirect" else "/_direct/" + path
                 self.send_response(302)
-                self.send_header("Location", target)
+                self.send_header("Location", target + (f"?{url.query}" if url.query else ""))
                 self.send_header("Content-Length", "0")
                 self.send_header("Connection", "close")
                 self.end_headers()
