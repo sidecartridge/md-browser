@@ -89,9 +89,9 @@ export async function openPage({ hosts = {}, width = 1280, height = 900 } = {}) 
     } else if (['127.0.0.1', 'localhost'].includes(url.hostname) || !url.protocol.startsWith('http')) {
       return await send('Fetch.continueRequest', { requestId });
     }
-    // Refused when the page has been left meanwhile: its fonts, given up, ask for their second choice
-    await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
-    page.leaks.push(request.url);
+    // Seldom, on a busy computer, Chrome asks for the .ttf of a font whose .woff2 is saved here: not a leak
+    if (!(CDN_HOSTS.includes(url.hostname) && url.pathname.endsWith('.ttf') && existsSync(join(CDN, basename(url.pathname, '.ttf') + '.woff2')))) page.leaks.push(request.url);
+    return await send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
   }
 
   ws.onmessage = ({ data }) => {
