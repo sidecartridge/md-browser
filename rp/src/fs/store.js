@@ -125,7 +125,7 @@ const Store = (() => {
 
   // The name a disk gets on the card: writable (.st.rw), and with nothing FAT
   // refuses. A label is at most 20 characters, so it always fits.
-  const cardName = label => label.replace(/[\\/:*?"<>|]/g, '-').replace(/^[ .]+|[ .]+$/g, '') + '.st.rw';
+  const cardName = label => label.replace(/[\\/:*?"<>|]/g, '-').replace(/\.{2,}/g, '.').replace(/^[ .]+|[ .]+$/g, '') + '.st.rw';
 
   // --- Fetching
 
