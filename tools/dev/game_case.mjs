@@ -20,7 +20,7 @@ before(async () => {
   dev = await startDevice({ HOST: `${store.seen}/v2` });
   page = await openPage({ hosts: { [new URL(store.seen).host]: store.url } });
 });
-after(async () => { await page?.close(); dev?.stop(); store?.stop(); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { await page?.close(); await dev?.stop(); await store?.stop(); rmSync(dir, { recursive: true, force: true }); });
 
 export const disksOf = game => Store.parseSet(file(Store.setPath(game)), game.set, game.disks, game.setCrc)
   .map(d => ({ name: Store.cardName(d.label), data: Buffer.from(file(d.path)) }));
@@ -29,7 +29,8 @@ export const states = () => page.eval(`[...document.querySelectorAll('.game-disk
 export const until = (state, count = 1) => page.until(`document.querySelectorAll('.game-disk-state.is-${state}').length === ${count}`, 60000);
 export const button = label => page.eval(`(() => { for (const b of document.querySelectorAll('button')) b.classList.toggle('wanted', b.innerText.trim() === ${JSON.stringify(label)}); })()`)
   .then(() => page.click('.wanted'));
-export const fail = how => fetch(`${store.url}/_knobs?fail=${how}`);
+export const knobs = how => fetch(`${store.url}/_knobs?${how}`);
+export const fail = how => knobs(`fail=${how}`);
 export const open = async game => {
   await page.send('Page.navigate', { url: 'about:blank' });
   await page.goto(`${dev.url}/browser_home.shtml#game=${Store.hex(game.id)}`);

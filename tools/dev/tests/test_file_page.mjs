@@ -13,7 +13,7 @@ before(async () => {
   writeFileSync(join(dev.sd, 'GAMES', 'ONE.ST'), Buffer.alloc(737280));
   page = await openPage();
 });
-after(async () => { await page?.close(); dev?.stop(); });
+after(async () => { await page?.close(); await dev?.stop(); });
 
 const row = name => `[...document.querySelectorAll('tbody tr, .file-row')].find(r => r.innerText.includes(${JSON.stringify(name)}))`;
 const clickName = async name => {

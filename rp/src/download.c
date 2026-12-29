@@ -182,7 +182,10 @@ static bool parseDispositionFilename(const char *value, char *out,
 // another one.
 static bool followLocation(const char *location) {
   size_t keep = 0;
-  if (strstr(location, "://") == NULL) {
+  // "://" may also be in the query of a relative address
+  if (strncmp(location, "//", 2) == 0) {
+    keep = strcspn(url, ":") + 1;
+  } else if (strncmp(location + strcspn(location, ":/?#"), "://", 3) != 0) {
     keep = components.uri - url;
     if (location[0] != '/') {
       size_t path = strcspn(components.uri, "?#");
@@ -491,6 +494,17 @@ static void httpClientResultCompleteFn(__unused void *arg,
     downloadStatus = DOWNLOAD_STATUS_COMPLETED;
   } else {
     downloadStatus = DOWNLOAD_STATUS_FAILED;
+    if (downloadErrorOverride == NULL && !httpStatusFailed) {
+      if (httpcResult == HTTPC_RESULT_ERR_TIMEOUT) {
+        downloadErrorOverride = "The server stopped answering";
+      } else if (httpcResult == HTTPC_RESULT_ERR_CONNECT ||
+                 httpcResult == HTTPC_RESULT_ERR_HOSTNAME) {
+        downloadErrorOverride = "Cannot reach the server";
+      } else if (httpcResult == HTTPC_RESULT_ERR_CLOSED ||
+                 httpcResult == HTTPC_RESULT_ERR_CONTENT_LEN) {
+        downloadErrorOverride = "The server ended the connection too soon";
+      }
+    }
     // Runs in the cooperative poll context (same thread as the main
     // loop), so FatFs access is safe here.
     cleanupFailedDownloadFile();
@@ -582,6 +596,7 @@ download_err_t download_start() {
 
   if (res != FR_OK) {
     DPRINTF("Error opening file %s: %i\n", filename, res);
+    downloadErrorOverride = "Cannot write to that folder of the microSD card";
     downloadStatus = DOWNLOAD_STATUS_FAILED;
     return DOWNLOAD_CANNOTOPENFILE_ERROR;
   }

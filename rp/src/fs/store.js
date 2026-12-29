@@ -129,11 +129,15 @@ const Store = (() => {
 
   // --- Fetching
 
+  const limits = { file: 30000, fresh: 3000 };  // ms; the longest file is some 40 KB
+
   async function get(url, options) {
     let answer;
-    try { answer = await fetch(url, options); } catch { throw new StoreError('network', `no answer from ${url}`); }
-    if (!answer.ok) throw new StoreError('network', `${url}: HTTP ${answer.status}`);
-    return answer.arrayBuffer();
+    try {
+      answer = await fetch(url, { ...options, signal: AbortSignal.timeout(limits.file) });
+      if (answer.ok) return await answer.arrayBuffer();
+    } catch { throw new StoreError('network', `no answer from ${url}`); }
+    throw new StoreError('network', `${url}: HTTP ${answer.status}`);
   }
 
   // A file and its reader; a second try skips the browser's cache, which may
@@ -150,15 +154,15 @@ const Store = (() => {
     const once = async () => {
       const catalog = parseCatalog(await get(`${base}/console/CATALOG.BIN`, { cache: 'no-cache' }));
       let done = 0;
+      // Optional: asked for with the others, and not waited for much longer
+      const newest = get(`${base}/console/NEW.IDX`, { cache: 'no-cache' }).then(b => parseNew(b, catalog.serial)).catch(() => null);
       const lists = await Promise.all(catalog.letters.map(async entry => {
         const list = await read(`${base}/console/INDEX/${entry.letter}.IDX`, b => parseIndex(b, entry));
         progress(++done, catalog.letters.length);
         return list;
       }));
       const games = lists.flat(), byId = new Map(games.map(g => [g.id, g]));
-      let fresh = null;
-      try { fresh = parseNew(await get(`${base}/console/NEW.IDX`, { cache: 'no-cache' }), catalog.serial); } catch { /* optional */ }
-      fresh = (fresh || []).filter(e => byId.get(e.id)?.letter === e.letter).map(e => ({ game: byId.get(e.id), date: e.date }));
+      const fresh = (await Promise.race([newest, new Promise(late => setTimeout(late, limits.fresh))]) || []).filter(e => byId.get(e.id)?.letter === e.letter).map(e => ({ game: byId.get(e.id), date: e.date }));
       return { serial: catalog.serial, games, fresh };
     };
     try { return await once(); } catch (error) {
@@ -172,7 +176,7 @@ const Store = (() => {
   // --- Searching: every word asked for starts a word of the title, the
   // publisher or the crackers' disk
 
-  const words = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f']/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const words = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’‘´`]/g, '').split(/[^a-z0-9]+/).filter(Boolean);
 
   function search(games, query) {
     const asked = words(query), whole = asked.join(' ');
@@ -189,7 +193,7 @@ const Store = (() => {
   }
 
   return {
-    LETTERS, StoreError, crc32, hex, cardName, search, load, read,
+    LETTERS, StoreError, limits, crc32, hex, cardName, search, load, read,
     parseCatalog, parseIndex, parsePicture, parseText, parseSet, parseNew,
     picturePath: game => sharded('GAME', game.id, 'PIC'),
     playPath: game => sharded('GAME', game.id, 'PLY'),

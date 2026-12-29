@@ -24,6 +24,7 @@ function serve(root, change = (_, b) => b) {
     const file = join(root, path);
     let bytes = existsSync(file) ? Uint8Array.from(readFileSync(file)) : null;
     bytes = change(path, bytes, asked);
+    if (bytes === 'silent') await new Promise((_, end) => options.signal.addEventListener('abort', () => end(options.signal.reason)));
     if (bytes === 'down') throw new TypeError('Failed to fetch');
     return bytes ? new Response(bytes) : new Response('no', { status: 404 });
   };
@@ -49,6 +50,37 @@ test('loads every game', async () => {
   const odd = games.find(g => g.title.includes('<b>'));
   assert.equal(odd.letter, '0');
   assert.equal(odd.title, '3 Coins & <b>Tags</b>');
+});
+
+test('every field is what make_content.py wrote', async () => {
+  serve(dir);
+  const { games } = await Store.load(BASE);
+  games.forEach((g, n) => assert.deepEqual([g.st, g.ste, g.ram, g.year, g.diskNumber, g.pic !== null, g.ply !== null, g.txt !== null],
+    [1 + n % 2, n % 4 ? 1 : 3, 512 * (1 + n % 2), n % 7 ? 1985 + n % 9 : 0, n % 2 ? Math.min(2, g.disks) : 1, n % 9 !== 5, n % 6 === 0, n % 3 > 0], g.title));
+  // A red pixel and a blue one, side by side
+  const file = readFileSync(join(dir, 'v2', Store.picturePath(games[0])));
+  file.writeUInt16LE(0x700, 16 + 2 * 1);
+  file.writeUInt16LE(0x007, 16 + 2 * 2);
+  file[48] = 0x12;
+  const bytes = Uint8Array.from(file);
+  assert.deepEqual([...Store.parsePicture(bytes.buffer, Store.crc32(bytes)).rgba.subarray(0, 8)], [255, 0, 0, 255, 0, 0, 255, 255]);
+  // Every file is held to its checksum
+  const wrong = kind('damaged'), of = path => Uint8Array.from(readFileSync(join(dir, 'v2', path))).buffer;
+  const g = games.find(g => g.txt !== null);
+  assert.throws(() => Store.parseSet(of(Store.setPath(g)), g.set, g.disks, g.setCrc ^ 1), wrong);
+  assert.throws(() => Store.parseText(of(Store.textPath(g)), g.txt ^ 1), wrong);
+  assert.throws(() => Store.parsePicture(bytes.buffer, 1), wrong);
+});
+
+test('a storage that stops answering is not waited for', async () => {
+  const usual = { ...Store.limits };
+  Object.assign(Store.limits, { file: 200, fresh: 50 });
+  serve(dir, (path, b) => path.endsWith('NEW.IDX') ? 'silent' : b);
+  const { games, fresh } = await Store.load(BASE);
+  assert.deepEqual([games.length, fresh.length], [60, 0]);
+  serve(dir, (path, b) => path.endsWith('/M.IDX') ? 'silent' : b);
+  await assert.rejects(Store.load(BASE), kind('network'));
+  Object.assign(Store.limits, usual);
 });
 
 test('reads all the files of every game', async () => {
@@ -126,7 +158,7 @@ test('search', async () => {
   const found = q => Store.search(games, q).map(g => g.title);
   assert.deepEqual(found('xenon'), ['Xenon', 'Xenon 2: Megablast', 'The Curse of Xenon']);
   assert.deepEqual(found('Automation 45'), ['Xenon 2: Megablast', 'Xenon']);
-  assert.deepEqual(found('zaks'), ["Zak's Quest"]);
+  for (const q of ['zaks', "zak's", 'zak’s']) assert.deepEqual(found(q), ["Zak's Quest"]);
   assert.deepEqual(found('deja'), ['Déjà Vu']);
   assert.deepEqual(found('image mega'), ['Xenon 2: Megablast']);
   assert.deepEqual(found('enon'), []);
