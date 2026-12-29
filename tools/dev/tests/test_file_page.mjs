@@ -24,6 +24,8 @@ const clickName = async name => {
 
 test('opens a folder and shows a file\'s details', async () => {
   await page.goto(`${dev.url}/fmanager_home.shtml`);
+  await page.until(`!!${row('GAMES')}`);
+  assert.equal(page.requests.filter(url => url.includes('/copy_status.cgi')).length, 1);  // it starts once
   await clickName('GAMES');
   await clickName('ONE.ST');
   await page.until(`document.querySelector('.detail-filename')?.getClientRects().length && document.querySelector('.detail-modal').innerText.includes('737280 bytes')`);
@@ -65,6 +67,31 @@ test('a closed page leaves no half file', async () => {
   await page.until(`document.querySelector('.upload-modal progress')?.value > 0`);
   await page.goto(`${dev.url}/fmanager_home.shtml`);
   for (let n = 0; n < 50 && onCard().length > 3; n++) await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'TWO.ST']);
+});
+
+test('Cancel and then a closed page leave no half file either', async () => {
+  await page.goto(`${dev.url}/fmanager_home.shtml`);
+  await clickName('UP');
+  await page.until(`!!${row('ONE.ST')}`);
+  await upload([['FOUR.ST', 30 << 20]]);
+  await page.until(`document.querySelector('.upload-modal progress')?.value > 0`);
+  // Both in one go, so the piece under way has not been answered
+  await page.eval(`[...document.querySelectorAll('button')].find(b => b.innerText === 'Cancel All').click(); location.reload()`);
+  for (let n = 0; n < 50 && onCard().length > 3; n++) await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'TWO.ST']);
+});
+
+test('an upload started again elsewhere says so, and keeps the other one', async () => {
+  await page.goto(`${dev.url}/fmanager_home.shtml`);
+  await clickName('UP');
+  await page.until(`!!${row('ONE.ST')}`);
+  await upload([['FIVE.ST', 30 << 20]]);
+  await page.until(`document.querySelector('.upload-modal progress')?.value > 0`);
+  assert.equal((await (await fetch(`${dev.url}/upload_start.cgi?token=ELSE&folder=/UP&src=FIVE.ST`)).json()).status, 'started');
+  await page.until(`/Upload chunk \\d+ failed/.test(document.body.innerText) && !document.body.innerText.includes('write failed')`);
+  assert.ok(onCard().includes('FIVE.ST.uploading'));
+  await fetch(`${dev.url}/upload_cancel.cgi?token=ELSE`);
   assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'TWO.ST']);
 });
 

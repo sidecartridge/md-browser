@@ -24,7 +24,7 @@ function serve(root, change = (_, b) => b) {
     const file = join(root, path);
     let bytes = existsSync(file) ? Uint8Array.from(readFileSync(file)) : null;
     bytes = change(path, bytes, asked);
-    if (bytes === 'silent') await new Promise((_, end) => options.signal.addEventListener('abort', () => end(options.signal.reason)));
+    if (bytes === 'silent') await new Promise((_, end) => options?.signal?.addEventListener('abort', () => end(options.signal.reason)));
     if (bytes === 'down') throw new TypeError('Failed to fetch');
     return bytes ? new Response(bytes) : new Response('no', { status: 404 });
   };
@@ -80,7 +80,7 @@ test('a storage that stops answering is not waited for', async () => {
   const { games, fresh } = await Store.load(BASE);
   assert.deepEqual([games.length, fresh.length], [60, 0]);
   serve(dir, (path, b) => path.endsWith('/M.IDX') ? 'silent' : b);
-  await assert.rejects(Store.load(BASE), kind('network'));
+  await assert.rejects(Promise.race([Store.load(BASE), new Promise((_, end) => setTimeout(() => end(new Error('waits for ever')), 3000))]), kind('network'));
   Object.assign(Store.limits, usual);
 });
 
