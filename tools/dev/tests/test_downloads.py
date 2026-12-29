@@ -1,8 +1,10 @@
 """Downloads to the card ("Upload from URL"), against the emulated device and
 a local server that can be slow or fail."""
+import ssl
+import subprocess
 import sys
+import threading
 import unittest
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,13 +29,29 @@ class Downloads(unittest.TestCase):
         cls.addClassCleanup(cls.server.shutdown)
         cls.base = f"http://{emu.HOST_SEEN_BY_DEVICE}:{cls.server.server_address[1]}/"
 
+        cls.tls = {}
+        for name, key in (("sha256", ["-newkey", "rsa:2048", "-sha256"]),
+                          ("sha384", ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:secp384r1", "-sha384"])):
+            pem = cls.dev.dir / f"{name}.pem"
+            subprocess.run(["openssl", "req", "-x509", *key, "-nodes", "-days", "30", "-subj", "/CN=bench",
+                            "-keyout", pem, "-out", f"{pem}.crt"], check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(f"{pem}.crt", pem)
+            server = content_server.ThreadingHTTPServer(("127.0.0.1", 0), cls.server.RequestHandlerClass)
+            server.daemon_threads = True
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            cls.addClassCleanup(server.server_close)
+            cls.addClassCleanup(server.shutdown)
+            cls.tls[name] = f"https://{emu.HOST_SEEN_BY_DEVICE}:{server.server_address[1]}/"
+
     def setUp(self):
         self.name = self._testMethodName.upper()[5:]
         self.path = self.dev.sd / self.name
         self.path.mkdir()
 
-    def download(self, url, limit=30):
-        answer = self.dev.get("download.cgi", folder="/" + self.name, url=self.base + url)
+    def download(self, url, limit=30, base=None):
+        answer = self.dev.get("download.cgi", folder="/" + self.name, url=(base or self.base) + url)
         self.assertEqual(answer["error"], "")
         return self.dev.wait_download(limit)
 
@@ -48,6 +66,15 @@ class Downloads(unittest.TestCase):
     def test_redirect_and_query(self):
         self.download("_redirect/SMALL.TXT?x=1")
         self.assertEqual([p.name for p in self.path.iterdir()], ["SMALL.TXT"])
+
+    def test_https(self):
+        self.assertEqual(self.download("DISK.ST", base=self.tls["sha256"])["error"], "")
+        self.assertEqual((self.path / "DISK.ST").read_bytes(), FILES["DISK.ST"])
+
+    def test_https_sha384_certificate(self):
+        # What public authorities now issue: github.com, for one
+        self.assertEqual(self.download("SMALL.TXT", base=self.tls["sha384"])["error"], "")
+        self.assertEqual((self.path / "SMALL.TXT").read_bytes(), FILES["SMALL.TXT"])
 
     def test_not_found(self):
         self.assertIn("404", self.download("NOPE.ST")["error"])

@@ -58,6 +58,20 @@ class Files(unittest.TestCase):
         self.assertEqual(self.names(), ["GAME.ST", "Long name (1).st.rw", "SUB"])
         self.assertEqual(self.dev.get("folder.cgi", folder=self.folder), ["SUB"])
 
+    def test_deep_folders_with_many_files(self):
+        deep, want = self.path, [f"A file with a long name, number {n:03d}.ST" for n in range(150)]
+        for level in range(8):
+            deep = deep / f"LEVEL{level}"
+            deep.mkdir()
+            for name in want:
+                (deep / name).touch()
+            folder = "/" + str(deep.relative_to(self.dev.sd))
+            got, answer = [], [{}]
+            while answer and answer[-1] == {}:  # an empty last item: there is more
+                answer = self.dev.get("ls.cgi", folder=folder, nextItem=len(got))
+                got += [item["n"] for item in answer if item]
+            self.assertEqual(sorted(got), want)
+
     def test_folder_rename_delete(self):
         self.ok(self.dev.get("mkdir.cgi", folder=self.folder, src="NEW"))
         self.assertTrue((self.path / "NEW").is_dir())
