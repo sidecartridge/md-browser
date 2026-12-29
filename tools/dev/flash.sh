@@ -6,6 +6,7 @@
 # Builds in tools/dev/builds/<type>, only what changed. It touches neither rp/build nor the submodules, so
 # run build.sh once before. A change under target/ needs build.sh too: it writes target_firmware.h.
 # Only the app's flash is written: Booster and the settings stay as they are.
+# With the USB cable in, eject the card on the computer first: else it was pulled out in use, and is checked for minutes.
 #
 # Environment: JOBS (default: 4), APP_UUID_KEY (default: the development UUID), OPENOCD and
 # PICO_OPENOCD_PATH (see swd.py).
