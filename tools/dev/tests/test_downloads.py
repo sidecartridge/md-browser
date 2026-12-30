@@ -54,6 +54,11 @@ class Downloads(DownloadCase):
         for end in ("1", "2"):
             self.assertEqual(self.download("n" * 70 + end)["error"], "The name of the file is too long")
         self.assertEqual(list(self.path.iterdir()), [])
+        # Only the name it is saved with counts, not the ones on the way
+        for page in ("_named/", "_redirect/_named/"):
+            self.assertEqual(self.download(page + "n" * 70 + "1?name=OK.ST")["error"], "", page)
+            self.assertEqual((self.path / "OK.ST").read_bytes(), b"one")
+            (self.path / "OK.ST").unlink()
 
     def test_empty_file(self):
         self.assertEqual(self.download("EMPTY.BIN")["error"], "")

@@ -173,7 +173,8 @@ def make_handler(root: Path, knobs: Knobs, log_file, echo: bool = True):
                 failure = f"_{fail}"
             if failure == "_direct":
                 failure = None
-            file = (root / path).resolve()
+            # A redirect may lead to one of the prefixes above
+            file = (root / path.removeprefix("_named/")).resolve()
             if root not in file.parents and file != root or not file.is_file():
                 return self.plain(404, b"<html><body>404 Not Found</body></html>\n", "text/html", started)
             if failure == "_redirect":

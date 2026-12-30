@@ -63,6 +63,17 @@ class Files(FileCase):
         back = next(p for p in self.path.iterdir() if p.suffix.lower() == ".st")
         self.assertEqual(back.read_bytes(), disk)
 
+    def test_images_in_the_root_folder(self):
+        self.ok(self.dev.get("mkst.cgi", folder="/", name="ROOT", type="720KB", label="GAMES", ext="st"))
+        disk = (self.dev.sd / "ROOT.st").read_bytes()
+        self.assertEqual(len(disk), 80 * 2 * 9 * 512)
+        self.ok(self.dev.get("floppy_convert.cgi", folder="/", src="ROOT.st"))
+        (self.dev.sd / "ROOT.st").unlink()
+        msa = next(p for p in self.dev.sd.iterdir() if p.suffix.lower() == ".msa")
+        self.ok(self.dev.get("floppy_convert.cgi", folder="/", src=msa.name))
+        back = next(p for p in self.dev.sd.iterdir() if p.suffix.lower() == ".st")
+        self.assertEqual(back.read_bytes(), disk)
+
     def test_unzip(self):
         inside = os.urandom(50000)
         buf = io.BytesIO()
