@@ -332,7 +332,8 @@
           const list = await ask('/folder.cgi?folder=' + encodeURIComponent(folder), 3).catch(() => null);
           if (this.pickedFolder !== folder) return;
           this.foldersFailed = !Array.isArray(list);
-          this.folders = this.foldersFailed ? [] : list;
+          // The order of the File Manager's list
+          this.folders = this.foldersFailed ? [] : list.sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1));
         },
         parentFolder() { return this.pickedFolder.replace(/\/[^/]*$/, '') || '/'; },
         useFolder() {

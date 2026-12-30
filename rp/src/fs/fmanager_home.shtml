@@ -338,6 +338,11 @@
         itemIsDir(item) {
           return !!(item && (item.a & 0x10));
         },
+        // The order of the page's list by name, for the lists of the windows
+        byName(a, b) {
+          a = String(a).toLowerCase(); b = String(b).toLowerCase();
+          return a < b ? -1 : a > b ? 1 : 0;
+        },
         itemsSorted() {
           // Sort all entries and then separate directories and files
           const arr = [...this.items].sort((a, b) => {
@@ -1279,7 +1284,7 @@
           try {
             const res = await fetch(`/folder.cgi?folder=${encodeURIComponent(targetFolder)}`);
             let list = [];
-            if (res.ok) list = await res.json();
+            if (res.ok) list = (await res.json()).sort(this.byName);
             if (activeToken !== this.copyDestinationLoadToken || targetFolder !== this.copyDestinationFolder) return;
             this.copyDestinationList = targetFolder !== '/'
               ? ['..', ...list]
@@ -1387,9 +1392,9 @@
           await this.loadCopyDestinationFolders(this.copyDestinationFolder);
         },
         imageImportItemsSorted() {
-          const arr = [...this.imageImportItems];
-          const dirs = arr.filter(item => item.a & 0x10).sort((a, b) => String(a.n).localeCompare(String(b.n)));
-          const files = arr.filter(item => !(item.a & 0x10)).sort((a, b) => String(a.n).localeCompare(String(b.n)));
+          const arr = [...this.imageImportItems].sort((a, b) => this.byName(a.n, b.n));
+          const dirs = arr.filter(item => item.a & 0x10);
+          const files = arr.filter(item => !(item.a & 0x10));
           return dirs.concat(files);
         },
         imageImportSelectionCount() {

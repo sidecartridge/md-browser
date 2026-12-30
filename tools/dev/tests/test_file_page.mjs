@@ -118,6 +118,27 @@ test('a download to the computer that fails gives its place back', async () => {
   assert.deepEqual(errors, Array(5).fill('Download chunk 1 failed: gone'));
 });
 
+test('the windows list folders and files in the order of the page', async () => {
+  for (const name of ['zeta', 'Beta', '_tools', '10', 'alpha', 'B-side']) mkdirSync(join(dev.sd, 'SORT', name), { recursive: true });
+  for (const name of ['z.st', 'B.ST', '_a.st', 'a.st']) writeFileSync(join(dev.sd, 'SORT', name), 'x');
+  const folders = ['10', '_tools', 'alpha', 'B-side', 'Beta', 'zeta'], files = ['_a.st', 'a.st', 'B.ST', 'z.st'];
+  await page.goto(`${dev.url}/fmanager_home.shtml`);
+  await clickName('SORT');
+  await page.until(`!!${row('zeta')}`);
+  const app = 'Alpine.$data(document.body)';
+  assert.deepEqual(await page.eval(`${app}.itemsSorted().map(i => i.n).filter(n => n !== '..')`), [...folders, ...files]);
+  await page.eval(`${app}.openCopyDialog({ n: 'z.st', a: 0 })`);
+  const shown = window => page.eval(`[...document.querySelectorAll('.folder-list')].filter(l => l.getClientRects().length)
+    .flatMap(l => [...l.querySelectorAll('${window}')].map(e => e.innerText.trim())).filter(n => n !== '..')`);
+  const visible = selector => page.until(`[...document.querySelectorAll('.folder-list ${selector}')].some(e => e.getClientRects().length && e.innerText.trim() === 'zeta')`);
+  await visible('button');
+  assert.deepEqual(await shown('button'), folders);
+  await page.eval(`${app}.closeCopyDialog(); ${app}.imageImportVisible = true; ${app}.imageImportFolder = '/SORT'; ${app}.loadImageImportItems('/SORT')`);
+  await visible('.image-import-name');
+  assert.deepEqual(await shown('.image-import-name'), [...folders, ...files]);
+  await page.eval(`${app}.closeImageImportDialog()`);
+});
+
 test('Contribute opens its window here too', async () => {
   await page.eval(`[...document.querySelectorAll('a')].find(a => a.innerText.trim() === 'Contribute').click()`);
   assert.equal(await page.eval(`document.querySelector('#contribute').open`), true);

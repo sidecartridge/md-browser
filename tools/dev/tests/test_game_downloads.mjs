@@ -20,6 +20,16 @@ test('a set reaches the card, one disk after another', async () => {
   assert.deepEqual(readdirSync(dev.sd).filter(n => /\.(downloading|old)$/.test(n)), []);
 });
 
+test('the folders of the card are listed by name', async () => {
+  const names = ['10', '_tools', 'alpha', 'B-side', 'Beta', 'zeta'];
+  for (const name of ['zeta', 'Beta', '_tools', '10', 'alpha', 'B-side']) mkdirSync(join(dev.sd, 'SORT', name), { recursive: true });
+  await page.eval(`Alpine.$data(document.body).pickFolder('/SORT')`);
+  await page.until(`document.querySelector('#picker .folder-list').innerText.includes('zeta')`);
+  assert.deepEqual(await page.eval(`[...document.querySelectorAll('#picker .folder-list button')].map(b => b.innerText.trim()).filter(n => n !== '..')`), names);
+  await page.eval(`Alpine.$data(document.body).picking = false`);
+  rmSync(join(dev.sd, 'SORT'), { recursive: true });
+});
+
 test('a game left and opened again keeps showing its download', async () => {
   const game = games.find(g => g.disks === 2);
   await knobs('latency=700');

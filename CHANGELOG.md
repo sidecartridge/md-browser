@@ -29,6 +29,7 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 - A pause of more than two seconds in the Wi-Fi no longer ends an upload: the Multi-device now waits up to 20 seconds.
 - On the ST's screen, the USB message no longer covers the top of the address.
 - Blank images and conversions between `.MSA` and `.ST` work in the root folder of the card too.
+- The windows that ask for a folder list the folders by name, as the File Manager does.
 - File names that are too long are refused, instead of being cut to a name that another file may have.
 - A download no longer stops half way for lack of memory when the Wi-Fi loses a packet.
 - A failed download says why.
