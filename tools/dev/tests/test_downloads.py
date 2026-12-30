@@ -49,6 +49,12 @@ class Downloads(DownloadCase):
             self.assertEqual([p.name for p in self.path.iterdir()], [want])
             (self.path / want).unlink()
 
+    def test_a_name_that_does_not_fit(self):
+        # Cut to what fits, both would be the same file
+        for end in ("1", "2"):
+            self.assertEqual(self.download("n" * 70 + end)["error"], "The name of the file is too long")
+        self.assertEqual(list(self.path.iterdir()), [])
+
     def test_empty_file(self):
         self.assertEqual(self.download("EMPTY.BIN")["error"], "")
         self.assertEqual((self.path / "EMPTY.BIN").read_bytes(), b"")

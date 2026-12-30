@@ -8,7 +8,8 @@ import unittest
 import content_server
 import emu
 
-FILES = {"DISK.ST": bytes(range(256)) * 3280, "SMALL.TXT": b"hello\n", "EMPTY.BIN": b""}
+FILES = {"DISK.ST": bytes(range(256)) * 3280, "SMALL.TXT": b"hello\n", "EMPTY.BIN": b"",
+         "n" * 70 + "1": b"one", "n" * 70 + "2": b"two"}
 
 
 class DownloadCase(unittest.TestCase):

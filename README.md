@@ -184,7 +184,7 @@ A file with the same name on the card is replaced only when the new one is compl
 
 You can also use your SidecarTridge Multi-device as a USB mass storage device. Simply connect it to your computer via USB, and the microSD card will mount as a regular USB drive. The QR code screen will show a message indicating USB Mass Storage Mode is active.
 
-> **Note:** You can use the web interface and USB mode simultaneously, but changes made in one mode may not show up immediately in the other. Refresh your browser or file explorer to see updates.
+> **Note:** Don't change files from the web interface while the card is mounted on your computer: files can be lost. Eject the drive on the computer first. The web interface then shows what the computer changed; refresh the page to see it.
 
 ### ⏏️ Exiting to GEMDOS or Booster
 

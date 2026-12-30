@@ -1737,6 +1737,8 @@
             let part = await r2.json();
             if (part.error) {
               this.showBanner(`Download chunk ${i + 1} failed: ` + part.error, 'error');
+              // Gives back its place: the device has four
+              fetch(`/download_end.cgi?token=${encodeURIComponent(token)}`).catch(() => {});
               this.downloading = false;
               return;
             }

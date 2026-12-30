@@ -105,6 +105,19 @@ test('an upload whose last answer is lost does not say that it failed', async ()
   assert.deepEqual(onCard(), ['FOLDER.ST', 'ONE.ST', 'SIX.ST', 'TWO.ST']);
 });
 
+test('a download to the computer that fails gives its place back', async () => {
+  await page.goto(`${dev.url}/fmanager_home.shtml`);
+  await clickName('UP');
+  await page.until(`!!${row('ONE.ST')}`);
+  // One more than the device's four places
+  const errors = await page.eval(`(async () => { const real = window.fetch, got = [], app = Alpine.$data(document.body);
+    const say = app.showBanner; app.showBanner = text => got.push(text); app.detailFile = { n: 'ONE.ST' };
+    window.fetch = (url, ...more) => String(url).startsWith('/download_chunk') ? Promise.resolve(new Response('{"error":"gone"}')) : real(url, ...more);
+    for (let n = 0; n < 5; n++) { await app.downloadFile(); await new Promise(r => setTimeout(r, 300)); }
+    window.fetch = real; app.showBanner = say; return got; })()`);
+  assert.deepEqual(errors, Array(5).fill('Download chunk 1 failed: gone'));
+});
+
 test('Contribute opens its window here too', async () => {
   await page.eval(`[...document.querySelectorAll('a')].find(a => a.innerText.trim() === 'Contribute').click()`);
   assert.equal(await page.eval(`document.querySelector('#contribute').open`), true);

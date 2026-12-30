@@ -34,6 +34,8 @@ static const char *downloadErrorOverride = NULL;  // Specific error message
 static int redirectHops = 0;          // Redirects followed for this download
 static bool redirectPending = false;  // url is a Location target to request
 static char dispositionName[DOWNLOAD_FILENAME_SIZE] = {0};
+// The address's own name does not fit in fileUrl.filename
+static bool urlNameTooLong = false;
 static download_expected_t expected = {0};
 static bool hasExpected = false;
 static uint32_t announcedBytes = UINT32_MAX;  // UINT32_MAX: not said
@@ -264,6 +266,7 @@ static int parseUrl(const char *url, download_url_components_t *components,
   while (nameLen < pathLen && components->uri[pathLen - nameLen - 1] != '/') {
     nameLen++;
   }
+  urlNameTooLong = nameLen >= sizeof(file->filename);
   snprintf(file->filename, sizeof(file->filename), "%.*s", (int)nameLen,
            components->uri + pathLen - nameLen);
   if (file->filename[0] == '\0') {
@@ -450,6 +453,14 @@ static err_t httpClientHeaderCheckSizeFn(__unused httpc_state_t *connection,
     } else {
       dispositionName[0] = '\0';
     }
+  }
+
+  // Cut, it could be the name of another file, and replace it
+  if (!hasExpected && dispositionName[0] == '\0' && urlNameTooLong) {
+    free(headerData);
+    downloadErrorOverride = "The name of the file is too long";
+    downloadStatus = DOWNLOAD_STATUS_FAILED;
+    return ERR_ABRT;
   }
 
   free(headerData);  // Free allocated memory

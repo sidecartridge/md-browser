@@ -23,10 +23,11 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 - An upload that fails or is cancelled no longer costs you the file with the same name on the card, and leaves no half file. Cancel now ends the file being uploaded, not the first of the list.
 - The USB drive no longer disconnects when the Wi-Fi is busy.
 - The USB drive comes back when the cable is unplugged and plugged in again. Before, it needed a restart.
-- After a computer changes the card over USB, the pages read it again. Before, on a card with few files in its root folder, they could write the old folder back over the new one, and lose the computer's files.
+- After a computer changes the card over USB, and you eject it or unplug the cable, the pages read it again. Before, on a card with few files in its root folder, they could write the old folder back over the new one, and lose the computer's files.
 - The Wi-Fi power setting now works. Before, power saving was always on, and the first answer after a quiet moment could take 1 to 3 seconds.
 - The pages open faster: the browser waited about two seconds for files it already had.
 - A pause of more than two seconds in the Wi-Fi no longer ends an upload: the Multi-device now waits up to 20 seconds.
+- Blank images and conversions between `.MSA` and `.ST` work in the root folder of the card too.
 - File names that are too long are refused, instead of being cut to a name that another file may have.
 - A download no longer stops half way for lack of memory when the Wi-Fi loses a packet.
 - A failed download says why.
