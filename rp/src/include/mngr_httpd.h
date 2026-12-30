@@ -89,7 +89,7 @@
 // timeouts on hardware -- throughput is not the binding constraint here.
 // Note the tempting fix (polling cyw43 between writes) is unsafe:
 // httpd_post_receive_data is itself called from the poll, so it would recurse
-// into lwIP. The structural fix is LWIP_HTTPD_POST_MANUAL_WND (EPIC-14).
+// into lwIP. The structural fix is LWIP_HTTPD_POST_MANUAL_WND.
 //
 // NOTE: this size assumes UPLOAD_CHUNK_METHOD "POST" (binary body). The legacy
 // base64 GET path inflates by 4/3 into a query parameter and cannot carry more

@@ -24,13 +24,13 @@
 #endif
 
 #if defined(_DEBUG) && (_DEBUG != 0)
-// Upload instrumentation. EPIC-13 used this to attribute the heap exhaustion to
+// Upload instrumentation, first used to attribute the heap exhaustion to
 // TIME-WAIT pcbs (MEM_STATS is unavailable under MEM_LIBC_MALLOC, so newlib's
-// mallinfo() is the source of truth). EPIC-14 STORY-01 extends it with a timing
+// mallinfo() is the source of truth). Later extended with a timing
 // split: the decisive question for keep-alive is what share of a chunk's wall
 // time is the SD write versus everything else (connection setup/teardown,
 // request parsing, response). If sd% is already dominant, removing the
-// per-chunk connection churn cannot buy much and the epic should be re-aimed.
+// per-chunk connection churn cannot buy much.
 #include <malloc.h>
 
 #include "lwip/priv/tcp_priv.h"
@@ -1512,7 +1512,7 @@ static const char *cgi_copy_reset(int iIndex, int iNumParams, char *pcParam[],
   return json_copy_status_response();
 }
 
-// ---- .zip extraction (EPIC-07) --------------------------------------------
+// ---- .zip extraction --------------------------------------------
 
 static const char *json_unzip_status_response(void) {
   unzip_job_info_t info;
@@ -1637,7 +1637,7 @@ static const char *cgi_unzip_cancel(int iIndex, int iNumParams, char *pcParam[],
   return json_unzip_status_response();
 }
 
-// ---- .STX -> .ST conversion (EPIC-08) -------------------------------------
+// ---- .STX -> .ST conversion -------------------------------------
 
 static const char *json_stx_status_response(void) {
   stx_job_info_t info;

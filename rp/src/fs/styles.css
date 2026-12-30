@@ -1303,10 +1303,10 @@ th.sorted {
 .stx-verdict-red { color: #c62828; }
 .stx-verdict-red .stx-verdict-dot { background: #c62828; }
 
-/* Consistent spacing for leading action-button icons (EPIC-09) */
+/* Consistent spacing for leading action-button icons */
 .pure-button > i.fas { margin-right: 0.4em; }
 
-/* ---------- "Experimental" marker for STX->ST (EPIC-11) ---------- */
+/* ---------- "Experimental" marker for STX->ST ---------- */
 .badge-experimental {
   display: inline-block;
   margin-left: 0.4em;
@@ -1329,7 +1329,7 @@ th.sorted {
   margin-right: 0.35em;
 }
 
-/* ---------- Browse mode: mode toggle, A–Z index, pager (EPIC-10) ---------- */
+/* ---------- Browse mode: mode toggle, A–Z index, pager ---------- */
 /* "New" (recent) chip stands out from the plain letter buttons */
 
 /* ---------- Floppy DB: the list of games ---------- */

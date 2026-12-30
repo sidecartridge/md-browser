@@ -1,6 +1,5 @@
-// store.js: reads the public storage, whose layout is md-console's
-// docs/content-layout.md, version 5. No page in here: tools/dev/tests/
-// test_store_reader.mjs runs it as it is.
+// store.js: reads the public storage, layout version 5. No page in here:
+// tools/dev/tests/test_store_reader.mjs runs it as it is.
 const Store = (() => {
   const LETTERS = '0ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const LAYOUT = 5;

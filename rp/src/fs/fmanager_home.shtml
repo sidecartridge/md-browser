@@ -309,7 +309,7 @@
           this.load(0);
           this.pollCopyStatus(true);
           // Paste an http/https link anywhere in the File Manager to open
-          // Upload-from-URL prefilled (STORY EPIC-09).
+          // Upload-from-URL prefilled.
           document.addEventListener('paste', (e) => this.handleGlobalPaste(e));
           // A closed page leaves no half file behind
           window.addEventListener('pagehide', () => {
