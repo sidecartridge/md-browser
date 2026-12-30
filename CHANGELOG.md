@@ -1,6 +1,6 @@
 # Changelog
 
-## v3.0.0 (DATE) - A new Floppy DB
+## v3.0.0 (2026-12-30) - A new Floppy DB
 
 The Floppy DB is now a list of games instead of a list of disks. It reads the same collection as the Games Console: more than 2,700 games, tested on an ST and an STE, nearly all with pictures.
 
@@ -20,7 +20,7 @@ The Floppy DB is now a list of games instead of a list of disks. It reads the sa
 
 ### Fixes
 - A download that fails no longer deletes or damages a file with the same name on the card, and a download cut half way is no longer reported as complete.
-- An upload that fails or is cancelled no longer costs you the file with the same name on the card, and leaves no half file. Cancel now ends the file being uploaded, not the first of the list.
+- An upload that fails or is cancelled no longer costs you the file with the same name on the card, and a cancelled one leaves no half file. Cancel now ends the file being uploaded, not the first of the list.
 - The USB drive no longer disconnects when the Wi-Fi is busy.
 - The USB drive comes back when the cable is unplugged and plugged in again. Before, it needed a restart.
 - After a computer changes the card over USB, and you eject it or unplug the cable, the pages read it again. Before, on a card with few files in its root folder, they could write the old folder back over the new one, and lose the computer's files.
