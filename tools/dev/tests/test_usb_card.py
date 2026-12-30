@@ -1,4 +1,4 @@
-"""The USB drive's code tells the computer when the card refuses a write."""
+"""The USB drive's code tells the computer when the card refuses a write, and reads the card a sector at a time."""
 import shutil
 import subprocess
 import tempfile
@@ -10,7 +10,7 @@ SOURCE = HERE.parents[2] / "rp" / "src" / "usb_mass.c"
 
 
 class UsbCard(unittest.TestCase):
-    def test_a_write_the_card_refuses(self):
+    def test_writes_refused_and_reads(self):
         with tempfile.TemporaryDirectory() as tmp:
             # A copy: beside the source are the headers for the RP2040
             shutil.copyfile(SOURCE, Path(tmp) / "usb_mass_copy.c")
