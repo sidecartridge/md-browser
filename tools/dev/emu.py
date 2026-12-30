@@ -58,6 +58,15 @@ def free_port():
         return s.getsockname()[1]
 
 
+def bmp_rows(data):
+    start, width, height = (int.from_bytes(data[at:at + 4], "little") for at in (10, 18, 22))
+    size = int.from_bytes(data[28:30], "little") // 8
+    line = (width * size + 3) // 4 * 4
+    zoom = width // 320
+    return ["".join("#" if data[start + (height - 1 - y * zoom) * line + x * zoom * size] < 128 else "."
+                    for x in range(320)) for y in range(200)]
+
+
 class Device:
     def __init__(self, port=0, sd=None, settings=None, name="run", flash=None, firmware=FIRMWARE,
                  file_limit=None):
@@ -84,6 +93,8 @@ class Device:
             proc = subprocess.Popen(
                 [*limit, str(hatari()), "--configfile", os.devnull, "--tos", str(TOS), "--machine", "st",
                  "--harddrive", "none", "--md-sd", str(self.sd), "--md-option", f"flash={flash}",
+                 "--cmd-fifo", "commands", "--screenshot-dir", ".", "--screenshot-format", "bmp",
+                 "--borders", "off", "--statusbar", "off", "--crop", "on",
                  "--md-verbose", "on", "--sound", "off", "--fast-boot", "on", "--fast-forward", "on",
                  *extra, "--md-firmware", str(self.firmware)],
                 stdout=log, stderr=subprocess.STDOUT, cwd=self.dir,
@@ -163,6 +174,20 @@ class Device:
 
     def get(self, page, timeout=10, **query):
         return json.loads(self.raw(page, timeout=timeout, **query))
+
+    def screen(self):
+        """The ST's screen: 200 strings of 320 characters, '#' where it is black."""
+        old = set(self.dir.glob("*.bmp"))
+        with open(self.dir / "commands", "w") as fifo:
+            fifo.write("hatari-shortcut screenshot\n")
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            for path in set(self.dir.glob("*.bmp")) - old:
+                data = path.read_bytes()
+                if len(data) > 54 and len(data) >= int.from_bytes(data[2:6], "little"):
+                    return bmp_rows(data)
+            time.sleep(0.1)
+        raise TimeoutError("no picture of the screen")
 
     def wait_download(self, limit=30):
         """Poll download_status.cgi as the pages do; the last answer."""
