@@ -139,6 +139,18 @@ test('the windows list folders and files in the order of the page', async () => 
   await page.eval(`${app}.closeImageImportDialog()`);
 });
 
+test('a folder that can\'t be read says so, and does not look empty', async () => {
+  const app = 'Alpine.$data(document.body)', banner = text => page.until(`${app}.bannerVisible && ${app}.bannerMessage.includes(${JSON.stringify(text)})`);
+  await page.eval(`(() => { const a = ${app}; a.closeBanner(); a.folder = '/GONE'; a.load(0, '/GONE'); })()`);
+  await banner('Folder not shown: The folder does not exist');
+  await page.eval(`(() => { const a = ${app}; a.closeBanner(); a.copyDestinationFolder = '/GONE'; a.loadCopyDestinationFolders('/GONE'); })()`);
+  await banner('Folders not shown: The folder does not exist');
+  await page.eval(`(async () => { const real = window.fetch, a = ${app}; a.closeBanner(); a.folder = '/';
+    window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); a.load(0, '/'); await new Promise(r => setTimeout(r, 100)); window.fetch = real; })()`);
+  await banner('Folder not shown: the Multi-device does not answer');
+  await page.eval(`${app}.closeBanner()`);
+});
+
 test('Contribute opens its window here too', async () => {
   await page.eval(`[...document.querySelectorAll('a')].find(a => a.innerText.trim() === 'Contribute').click()`);
   assert.equal(await page.eval(`document.querySelector('#contribute').open`), true);

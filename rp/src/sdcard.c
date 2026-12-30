@@ -1,5 +1,7 @@
 #include "sdcard.h"
 
+#include "cardguard.h"
+
 static sdcard_status_t sdcardInit() {
   DPRINTF("Initializing SD card...\n");
   // Initialize the SD card
@@ -11,6 +13,7 @@ static sdcard_status_t sdcardInit() {
     return SDCARD_INIT_ERROR;
   }
   DPRINTF("SD card initialized.\n");
+  cardguard_install();
 
   sdcard_setSpiSpeedSettings();
   return SDCARD_INIT_OK;

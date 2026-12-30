@@ -842,6 +842,14 @@ static const char *cgi_test(int iIndex, int iNumParams, char *pcParam[],
   return "/test.shtml";
 }
 
+// A folder that can't be read is not an empty one
+static void json_list_error(FRESULT fr) {
+  snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}",
+           fr == FR_NO_PATH || fr == FR_NO_FILE
+               ? "The folder does not exist"
+               : "The card cannot be read");
+}
+
 /**
  * @brief Show the folder content
  *
@@ -906,8 +914,7 @@ static const char *cgi_folder(int iIndex, int iNumParams, char *pcParam[],
   fr = f_opendir(dir, folder_abs);
   if (fr != FR_OK) {
     DPRINTF("Failed to open directory %s, error %d\n", folder_abs, fr);
-    /* Return empty JSON array */
-    strcpy(json_buff, "[]");
+    json_list_error(fr);
     goto cleanup;
   }
   dir_open = true;
@@ -932,6 +939,10 @@ static const char *cgi_folder(int iIndex, int iNumParams, char *pcParam[],
   if (dir_open) {
     f_closedir(dir);
     dir_open = false;
+  }
+  if (fr != FR_OK) {
+    json_list_error(fr);
+    goto cleanup;
   }
   /* Close JSON array; remove trailing comma if present */
   if (apps_installed_found && json_len > 1 && json_buff[json_len - 1] == ',') {
@@ -2336,8 +2347,7 @@ static const char *cgi_ls(int iIndex, int iNumParams, char *pcParam[],
   fr = f_opendir(dir, folder_abs);
   if (fr != FR_OK) {
     DPRINTF("Failed to open directory %s, error %d\n", folder_abs, fr);
-    /* Return empty JSON array */
-    strcpy(json_buff, "[]");
+    json_list_error(fr);
     goto cleanup;
   }
   dir_open = true;
@@ -2368,6 +2378,10 @@ static const char *cgi_ls(int iIndex, int iNumParams, char *pcParam[],
   if (dir_open) {
     f_closedir(dir);
     dir_open = false;
+  }
+  if (fr != FR_OK) {
+    json_list_error(fr);
+    goto cleanup;
   }
   /* Close JSON array, handle truncation sentinel */
   if (truncated) {

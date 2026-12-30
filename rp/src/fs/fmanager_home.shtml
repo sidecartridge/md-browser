@@ -236,7 +236,7 @@
               (nextOffset ? `&nextItem=${nextOffset}` : '')
             : `/ls.cgi?folder=${encodeURIComponent(targetFolder)}` + (nextOffset ? `&nextItem=${nextOffset}` : '');
           fetch(url)
-            .then(res => res.ok ? res.json() : [])
+            .then(res => res.json())
             .then(data => {
               let pageItems = null;
               let pageMeta = null;
@@ -256,6 +256,8 @@
                 if (currentImageMode) {
                   this.showBanner('Open image failed: ' + ((data && data.error) || 'unable to browse image'), 'error');
                   this.closeImage();
+                } else {
+                  this.showBanner('Folder not shown: ' + ((data && data.error) || 'unknown error'), 'error');
                 }
                 return;
               }
@@ -301,6 +303,8 @@
               if (currentImageMode) {
                 this.showBanner('Open image failed', 'error');
                 this.closeImage();
+              } else {
+                this.showBanner('Folder not shown: the Multi-device does not answer', 'error');
               }
             });
         },
@@ -1284,8 +1288,13 @@
           try {
             const res = await fetch(`/folder.cgi?folder=${encodeURIComponent(targetFolder)}`);
             let list = [];
-            if (res.ok) list = (await res.json()).sort(this.byName);
+            if (res.ok) list = await res.json();
             if (activeToken !== this.copyDestinationLoadToken || targetFolder !== this.copyDestinationFolder) return;
+            if (!Array.isArray(list)) {
+              this.showBanner('Folders not shown: ' + (list.error || 'unknown error'), 'error');
+              list = [];
+            }
+            list.sort(this.byName);
             this.copyDestinationList = targetFolder !== '/'
               ? ['..', ...list]
               : list;

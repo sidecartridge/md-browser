@@ -5,6 +5,7 @@
  */
 #include <unistd.h>
 
+#include "cardguard.h"
 #include "cyw43.h"
 #include "usb_mass.h"
 
@@ -18,6 +19,10 @@ int emu_gpio_get(cyw43_t *self, int gpio, bool *val) {
   *val = access("usb-cable", F_OK) == 0;
   return 0;
 }
+
+/* cardguard.c works on the card driver's own functions; EmuMD's card is a
+ * folder, and always answers. */
+void cardguard_install(void) {}
 
 /* The linker script's end of the heap, which unzip.c compares with sbrk() to
  * report free memory in debug builds. The number means nothing here. */
