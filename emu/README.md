@@ -32,7 +32,7 @@ Python 3.8 or later, and the page tests Node 22 and Chrome.
 
 | Here | Why |
 | --- | --- |
-| The card is a folder, through EmuMD's own FatFs calls | Names, sizes and folders behave the same. The hidden mark, FAT's rules for names, a full card and card errors do not show. |
+| The card is a folder, through EmuMD's own FatFs calls | Names, sizes and folders behave the same, but `f_stat("/")`, an error on the card, is fine here. The hidden mark, FAT's rules for names, a full card and card errors do not show. |
 | No USB drive: `shim/usb_mass.h`, `standins.c`; `usb_mass.c` and `usb_descriptors.c` are not built | EmuMD has no USB, and TinyUSB drives the RP2040's registers. |
 | `mngr_cable.c` builds `mngr.c` with the USB cable's pin read in `standins.c` | A file `usb-cable` in the run's folder is the cable, to see what the ST's screen says. |
 | `shim/crash.h` always says there was no crash | fatfs-sdk's version is an ARM fault handler. A crash here stops Hatari. |

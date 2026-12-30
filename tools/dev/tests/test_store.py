@@ -121,7 +121,7 @@ class Store(unittest.TestCase):
     def test_bad_requests(self):
         before = self.dev.get("download_status.cgi")["id"]
         for change in ({"name": "../x.st"}, {"name": "a/b.st"}, {"name": "a..b.st"}, {"name": "a:b.st"}, {"name": "a?.st"}, {"name": ""},
-                       {"name": " a.st"}, {"name": "a.st."}, {"name": "a\nb.st"}, {"name": "x" * 64}, {"name": None},
+                       {"name": " a.st"}, {"name": "a.st."}, {"name": "a\nb.st"}, {"name": "x" * 128}, {"name": None},
                        {"path": "/../x"}, {"path": "console/x"}, {"path": "/x?y=1"}, {"path": "/" + "x" * 250},
                        {"path": "@evil.example/x"}, {"path": None}, {"size": 0}, {"size": "512abc"}, {"size": -1}, {"size": None}, {"crc": "12"},
                        {"crc": "GGGGGGGG"}, {"crc": None}, {"folder": "/.."}, {"folder": None}, {"folder": "/" + "f" * 254}):

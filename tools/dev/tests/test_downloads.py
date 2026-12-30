@@ -52,13 +52,18 @@ class Downloads(DownloadCase):
     def test_a_name_that_does_not_fit(self):
         # Cut to what fits, both would be the same file
         for end in ("1", "2"):
-            self.assertEqual(self.download("n" * 70 + end)["error"], "The name of the file is too long")
+            self.assertEqual(self.download("n" * 130 + end)["error"], "The name of the file is too long")
         self.assertEqual(list(self.path.iterdir()), [])
         # Only the name it is saved with counts, not the ones on the way
         for page in ("_named/", "_redirect/_named/"):
-            self.assertEqual(self.download(page + "n" * 70 + "1?name=OK.ST")["error"], "", page)
+            self.assertEqual(self.download(page + "n" * 130 + "1?name=OK.ST")["error"], "", page)
             self.assertEqual((self.path / "OK.ST").read_bytes(), b"one")
             (self.path / "OK.ST").unlink()
+
+    def test_a_long_name_with_spaces(self):
+        name = "Leisure%20Suit%20Larry%20%281987%29%28Sierra%29%28Disk%201%20of%202%29.st"
+        self.assertEqual(self.download(name)["error"], "")
+        self.assertEqual({p.name: p.read_bytes() for p in self.path.iterdir()}, {name: b"larry"})
 
     def test_empty_file(self):
         self.assertEqual(self.download("EMPTY.BIN")["error"], "")

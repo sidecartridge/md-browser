@@ -24,7 +24,8 @@
 #define DOWNLOAD_BUFFLINE_SIZE 256
 // GitHub redirects a release file to a signed address of about 950 characters
 #define DOWNLOAD_URL_SIZE 2048
-#define DOWNLOAD_FILENAME_SIZE 64
+// As the web calls (MNGR_HTTPD_MAX_NAME_LEN): a space in an address takes three
+#define DOWNLOAD_FILENAME_SIZE 128
 #define DOWNLOAD_HOSTNAME_SIZE 128
 #define DOWNLOAD_PROTOCOL_SIZE 16
 #define DOWNLOAD_POLLING_INTERVAL_MS 100
