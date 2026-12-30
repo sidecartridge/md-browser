@@ -14,22 +14,25 @@
  * @brief Verify the format of a given key (uppercase, numbers, or '_').
  */
 static int checkKeyFormat(const char key[SETTINGS_MAX_KEY_LENGTH]) {
+  // What flash holds after the last entry may have no terminator
+  const size_t length = strnlen(key, SETTINGS_MAX_KEY_LENGTH);
+
   // Check if the key is empty
-  if (strlen(key) == 0) {
+  if (length == 0) {
     DPRINTF("Error: Key is empty.\n");
     return -1;  // Invalid key format
   }
 
   // Loop through each character in the key
-  for (size_t i = 0; i < strlen(key); i++) {
+  for (size_t i = 0; i < length; i++) {
     char chr = key[i];
 
     // Check if the character is not an uppercase letter, digit or underscore
     if (!isupper(chr) && !isdigit(chr) && chr != '_') {
       DPRINTF(
-          "Error: Invalid character '%c' in key '%s'. "
+          "Error: Invalid character '%c' in key '%.*s'. "
           "Only uppercase letters, numbers, and '_' are allowed.\n",
-          chr, key);
+          chr, (int)length, key);
       return -1;  // Invalid key format
     }
   }
@@ -160,9 +163,10 @@ static int settingsLoadAllEntries(SettingsContext *ctx,
           storedMagic);
 
   // Now read each entry in a loop
-  // We'll simply read as many entries as we can, up to numEntries
+  // We'll simply read as many entries as we can, up to the whole sector: a
+  // newer Booster may keep more settings there than this app has defaults for
   uint16_t count = 0;
-  while (count < numEntries) {
+  while (count < maxEntries) {
     SettingsConfigEntry entry = {0};
     memcpy(&entry, currentAddress, sizeof(SettingsConfigEntry));
     currentAddress += sizeof(SettingsConfigEntry);
@@ -182,9 +186,9 @@ static int settingsLoadAllEntries(SettingsContext *ctx,
 
     if (checkTypeFormat(entry.dataType) != 0) {
       DPRINTF(
-          "Invalid type format for key %s stored. "
+          "Invalid type format for key %.*s stored. "
           "Likely end of entries in FLASH.\n",
-          entry.key);
+          SETTINGS_MAX_KEY_LENGTH, entry.key);
       break;
     }
 
@@ -231,8 +235,10 @@ int settings_init(SettingsContext *ctx,
   DPRINTF("Default entries count: %d\n", defaultNumEntries);
 
   // 3) Prepare the configData structure
+  // Zeroed: settings_save writes the whole buffer, and what followed the last
+  // entry used to reach the flash as whatever the heap held.
   ctx->configData.entries =
-      (SettingsConfigEntry *)malloc(ctx->flashSettingsSize);
+      (SettingsConfigEntry *)calloc(1, ctx->flashSettingsSize);
   if (!ctx->configData.entries) {
     DPRINTF("Error: Unable to allocate memory for config entries.\n");
     return -1;

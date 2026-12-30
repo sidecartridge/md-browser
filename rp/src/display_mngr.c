@@ -123,8 +123,8 @@ void display_mngr_wifi_change_status(uint8_t wifi_status, const char *url1,
 // Change the USB status in the buffer
 void display_mngr_usb_change_status(bool usb_connected) {
   u8g2_SetDrawColor(display_getU8g2Ref(), 0);
-  u8g2_DrawBox(display_getU8g2Ref(), 0, DISPLAY_TILE_HEIGHT * 2, DISPLAY_WIDTH,
-               8);
+  // Between the title, down to row 7, and the address, from row 23
+  u8g2_DrawBox(display_getU8g2Ref(), 0, 12, DISPLAY_WIDTH, 9);
 
   u8g2_SetDrawColor(display_getU8g2Ref(), 1);
 
@@ -137,7 +137,7 @@ void display_mngr_usb_change_status(bool usb_connected) {
     u8g2_DrawStr(display_getU8g2Ref(),
                  LEFT_PADDING_FOR_CENTER(usb_str, DISPLAY_TILES_WIDTH) *
                      DISPLAY_TILE_WIDHT,
-                 DISPLAY_TILE_HEIGHT * 3, usb_str);
+                 20, usb_str);
   }
 }
 

@@ -325,6 +325,38 @@ int network_initChipOnly() {
 }
 #endif
 
+// The driver goes back to its own power saving whenever an interface comes up
+static void setPowerManagement(void) {
+  // Setting the power management
+  uint32_t pmValue = NETWORK_POWER_MGMT_DISABLED;  // 0: Disable PM
+  SettingsConfigEntry *pmEntry =
+      settings_find_entry(gconfig_getContext(), PARAM_WIFI_POWER);
+  if (pmEntry != NULL) {
+    pmValue = strtoul(pmEntry->value, NULL, HEX_BASE);
+  }
+  if (pmValue < NETWORK_POWER_MGMT_MAX_OPTIONS) {
+    switch (pmValue) {
+      case 0:
+        pmValue = NETWORK_POWER_MGMT_DISABLED;  // DISABLED_PM
+        break;
+      case 1:
+        pmValue = CYW43_PERFORMANCE_PM;  // PERFORMANCE_PM
+        break;
+      case 2:
+        pmValue = CYW43_AGGRESSIVE_PM;  // AGGRESSIVE_PM
+        break;
+      case 3:
+        pmValue = CYW43_DEFAULT_PM;  // DEFAULT_PM
+        break;
+      default:
+        pmValue = CYW43_NO_POWERSAVE_MODE;  // NO_POWERSAVE_MODE
+        break;
+    }
+  }
+  DPRINTF("Setting power management to: %08x\n", pmValue);
+  cyw43_wifi_pm(&cyw43_state, pmValue);
+}
+
 /**
  * @brief Initialize the WiFi network with the specified mode.
  *
@@ -414,34 +446,7 @@ int network_wifiInit(wifi_mode_t mode) {
     wifiCurrentMode = WIFI_MODE_AP;
   }
 
-  // Setting the power management
-  uint32_t pmValue = NETWORK_POWER_MGMT_DISABLED;  // 0: Disable PM
-  SettingsConfigEntry *pmEntry =
-      settings_find_entry(gconfig_getContext(), PARAM_WIFI_POWER);
-  if (pmEntry != NULL) {
-    pmValue = strtoul(pmEntry->value, NULL, HEX_BASE);
-  }
-  if (pmValue < NETWORK_POWER_MGMT_MAX_OPTIONS) {
-    switch (pmValue) {
-      case 0:
-        pmValue = NETWORK_POWER_MGMT_DISABLED;  // DISABLED_PM
-        break;
-      case 1:
-        pmValue = CYW43_PERFORMANCE_PM;  // PERFORMANCE_PM
-        break;
-      case 2:
-        pmValue = CYW43_AGGRESSIVE_PM;  // AGGRESSIVE_PM
-        break;
-      case 3:
-        pmValue = CYW43_DEFAULT_PM;  // DEFAULT_PM
-        break;
-      default:
-        pmValue = CYW43_NO_POWERSAVE_MODE;  // NO_POWERSAVE_MODE
-        break;
-    }
-  }
-  DPRINTF("Setting power management to: %08x\n", pmValue);
-  cyw43_wifi_pm(&cyw43_state, pmValue);
+  setPowerManagement();
   return 0;
 }
 #endif
@@ -460,6 +465,48 @@ void network_safePoll() {
   }
 }
 
+// Check if the BSSID already exists in the found networks
+static bool bssid_exists(const wifi_network_info_t *network) {
+  for (size_t i = 0; i < wifiScanData.count; i++) {
+    if (strcmp(wifiScanData.networks[i].bssid, network->bssid) == 0) {
+      return true;  // BSSID found
+    }
+  }
+  return false;  // BSSID not found
+}
+
+static int scan_result(void *env, const cyw43_ev_scan_result_t *result) {
+  if (result && wifiScanData.count < MAX_NETWORKS) {
+    wifi_network_info_t network;
+
+    // Copy SSID
+    snprintf(network.ssid, sizeof(network.ssid), "%s", result->ssid);
+
+    // Format BSSID
+    snprintf(network.bssid, sizeof(network.bssid),
+             "%02x:%02x:%02x:%02x:%02x:%02x", result->bssid[0],
+             result->bssid[1], result->bssid[2], result->bssid[3],
+             result->bssid[4], result->bssid[5]);
+
+    // Store authentication mode
+    network.auth_mode = result->auth_mode;
+
+    // Store signal strength
+    network.rssi = result->rssi;
+
+    // Check if BSSID already exists
+    if (!bssid_exists(&network)) {
+      if (strlen(network.ssid) > 0) {
+        wifiScanData.networks[wifiScanData.count] = network;
+        wifiScanData.count++;
+        DPRINTF("FOUND NETWORK %s (%s) with auth %d and RSSI %d\n",
+                network.ssid, network.bssid, network.auth_mode, network.rssi);
+      }
+    }
+  }
+  return 0;
+}
+
 /**
  * @brief Scans for available Wi-Fi networks and stores the results.
  *
@@ -475,46 +522,6 @@ int network_scan(absolute_time_t *wifiScanTime, int wifiScanInterval) {
   if (!cyw43Initialized) {
     // If the network is not initialized, we cancel the scan
     return -1;
-  }
-  int scan_result(void *env, const cyw43_ev_scan_result_t *result) {
-    // Check if the BSSID already exists in the found networks
-    bool bssid_exists(wifi_network_info_t * network) {
-      for (size_t i = 0; i < wifiScanData.count; i++) {
-        if (strcmp(wifiScanData.networks[i].bssid, network->bssid) == 0) {
-          return true;  // BSSID found
-        }
-      }
-      return false;  // BSSID not found
-    }
-    if (result && wifiScanData.count < MAX_NETWORKS) {
-      wifi_network_info_t network;
-
-      // Copy SSID
-      snprintf(network.ssid, sizeof(network.ssid), "%s", result->ssid);
-
-      // Format BSSID
-      snprintf(network.bssid, sizeof(network.bssid),
-               "%02x:%02x:%02x:%02x:%02x:%02x", result->bssid[0],
-               result->bssid[1], result->bssid[2], result->bssid[3],
-               result->bssid[4], result->bssid[5]);
-
-      // Store authentication mode
-      network.auth_mode = result->auth_mode;
-
-      // Store signal strength
-      network.rssi = result->rssi;
-
-      // Check if BSSID already exists
-      if (!bssid_exists(&network)) {
-        if (strlen(network.ssid) > 0) {
-          wifiScanData.networks[wifiScanData.count] = network;
-          wifiScanData.count++;
-          DPRINTF("FOUND NETWORK %s (%s) with auth %d and RSSI %d\n",
-                  network.ssid, network.bssid, network.auth_mode, network.rssi);
-        }
-      }
-    }
-    return 0;
   }
   // DPRINTF("Time diff: %lld\n", absolute_time_diff_us(get_absolute_time(),
   // (absolute_time_t)*wifi_scan_time));
@@ -627,6 +634,7 @@ wifi_sta_conn_process_status_t network_wifiStaConnect() {
   // Set the STA mode interface mode
   struct netif *nif = &cyw43_state.netif[CYW43_ITF_STA];
   network_resetStaInterface(nif);
+  setPowerManagement();
 
   SettingsConfigEntry *hostnameEntry =
       settings_find_entry(gconfig_getContext(), PARAM_HOSTNAME);

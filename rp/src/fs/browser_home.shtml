@@ -20,30 +20,73 @@
     crossorigin="anonymous" referrerpolicy="no-referrer" />
 
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
-
+  <script src="/store.js"></script>
+  <script src="/contribute.js"></script>
 
   <script>
-    const BROWSE_PAGE_SIZE = 50;
+    const STORE = '<!--#STORE-->';
+    const STEP = 200;  // cards shown at first, and with each "Show more"
+
+    // Title screens are drawn when their card comes into view, and let go when
+    // it is far away: a letter can have hundreds.
+    const pictures = new IntersectionObserver(entries => entries.forEach(({ isIntersecting, target }) => {
+      if (isIntersecting) drawPicture(target); else target.width = target.height = 0;
+    }), { rootMargin: '400px' });
+    async function drawPicture(canvas) {
+      const { path, crc } = canvas.picture, read = () => Store.read(STORE + path, b => Store.parsePicture(b, crc));
+      try {
+        const { width, height, rgba } = await read().catch(() => pause(3000).then(read));
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
+      } catch (_) {
+        // The plain card stays
+      }
+    }
+
+    const pause = ms => new Promise(done => setTimeout(done, ms));
+
+    // The device's answer to a web call. It can be slow while it writes to the
+    // card, so what only reads is asked again.
+    async function ask(call, tries = 1) {
+      for (;;) {
+        try {
+          return await (await fetch(call, { cache: 'no-store', signal: AbortSignal.timeout(10000) })).json();
+        } catch (_) {
+          if (!--tries) throw new Error('The Multi-device does not answer');
+          await pause(1000);
+        }
+      }
+    }
+
     function appManager() {
+      // Outside the page's reactive state: thousands of records nobody edits
+      let all = [], fresh = [], at = '', left = {}, listed = [], long = {};
       return {
-        // Folder browser state
-        folderBrowserOpen: false,
-        currentFolder: '/',
-        folderList: [],
-        selectedFile: '',
-        baseDownloadUrl: 'http://ataristdb.sidecartridge.com/',
-        initialized: false,
-        parsedEntries: [],
-        loaded: false,
-        currentLetter: '',
-        itemsCount: 0,
-        totalLetters: 0,
-        search: '',
-        labels: [],
-        selectedLabel: '',
-        mode: 'search',
-        selectedGroup: '',
-        browsePage: 1,
+        letters: Store.LETTERS,
+        state: 'loading',
+        errorKind: '',
+        progress: 0,
+        total: 0,
+        counts: {},
+        hasNew: false,
+        view: '',
+        letter: '',
+        crews: [],
+        crew: '',
+        query: '',
+        found: 0,
+        shown: [],
+        opened: [],
+        text: {},
+        disks: [],
+        disksFailed: '',
+        folder: '/',
+        folders: [],
+        foldersFailed: false,
+        picking: false,
+        pickedFolder: '/',
+        job: null,
         navMenuOpen: false,
         returningToBooster: false,
         boosterConfirmVisible: false,
@@ -52,326 +95,255 @@
         bannerVisible: false,
         bannerType: 'info',
         bannerMessage: '',
-        remoteDownloadVisible: false,
-        remoteDownloadFolder: '/',
-        remoteDownloadUrl: '',
-        remoteDownloadStatus: 'idle',
-        remoteDownloadPollTimer: null,
-        normalizedSearch() {
-          return String(this.search || '').trim().toLowerCase();
+        async init() {
+          history.scrollRestoration = 'manual';
+          window.addEventListener('hashchange', () => this.route());
+          window.addEventListener('beforeunload', event => { if (this.job) { event.preventDefault(); event.returnValue = ''; } });
+          await this.loadGames();
         },
-        hasActiveFilters() {
-          return !!(this.normalizedSearch() || this.selectedLabel);
-        },
-        clearFilters() {
-          this.search = '';
-          this.selectedLabel = '';
-        },
-        entryMatchesFilters(entry, includeLabel = true) {
-          const q = this.normalizedSearch();
-          const name = String((entry && entry.name) || '').toLowerCase();
-          if (q && !name.includes(q)) return false;
-          if (includeLabel && this.selectedLabel && entry.label !== this.selectedLabel) return false;
-          return true;
-        },
-        filteredNewEntries() {
-          return this.parsedEntries
-            .filter(entry => !!entry.time && this.entryMatchesFilters(entry))
-            .sort((a, b) => Number(b.time) - Number(a.time));
-        },
-        filteredArchiveEntries() {
-          return this.parsedEntries
-            .filter(entry => !entry.time && this.entryMatchesFilters(entry))
-            .sort((a, b) => String(a.name).localeCompare(String(b.name)));
-        },
-        recentDisplayEntries() {
-          const limit = this.hasActiveFilters() ? 18 : 12;
-          return this.filteredNewEntries().slice(0, limit);
-        },
-        archiveDisplayEntries() {
-          return this.filteredArchiveEntries().slice(0, 80);
-        },
-        recentResultsTruncated() {
-          const limit = this.hasActiveFilters() ? 18 : 12;
-          return this.filteredNewEntries().length > limit;
-        },
-        archiveResultsTruncated() {
-          return this.filteredArchiveEntries().length > 80;
-        },
-        archiveExploreEnabled() {
-          return this.hasActiveFilters();
-        },
-        taxonomyLabels() {
-          const counts = new Map();
-          this.parsedEntries.forEach(entry => {
-            if (!entry.label || !this.entryMatchesFilters(entry, false)) return;
-            counts.set(entry.label, (counts.get(entry.label) || 0) + 1);
-          });
-          const labels = Array.from(counts.entries())
-            .map(([name, count]) => ({ name, count }))
-            .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name));
-          if (this.selectedLabel && !labels.some(label => label.name === this.selectedLabel)) {
-            labels.unshift({ name: this.selectedLabel, count: 0 });
-          }
-          return labels;
-        },
-        totalFilteredCount() {
-          return this.filteredNewEntries().length + this.filteredArchiveEntries().length;
-        },
-        summaryText() {
-          if (!this.hasActiveFilters()) {
-            return `Tracking ${this.filteredNewEntries().length} recent arrivals and ${this.filteredArchiveEntries().length} archive entries.`;
-          }
-          return `${this.totalFilteredCount()} matches across recent arrivals and archive.`;
-        },
-        formatEntryTime(ts) {
-          if (!ts) return '';
-          return new Date(Number(ts) * 1000).toLocaleDateString();
-        },
-        recentSectionDescription() {
-          return this.hasActiveFilters()
-            ? 'Recent arrivals matching the current search and taxonomy filters.'
-            : 'Latest additions to the public floppy database.';
-        },
-        archiveSectionDescription() {
-          return this.hasActiveFilters()
-            ? 'Archive matches from the main catalog.'
-            : 'Use the search box or taxonomy chips to explore the full archive.';
-        },
-        // ----- Browse-by-letter mode -----
-        firstCharKey(name) {
-          const c = String(name || '').trim().charAt(0).toUpperCase();
-          if (c >= 'A' && c <= 'Z') return c;
-          if (c >= '0' && c <= '9') return c;
-          return '#';
-        },
-        browseGroups() {
-          // "New" = timestamped entries (same set as What's New).
-          // Letters = the archive (untimestamped), grouped by the name's first char.
-          const counts = new Map();
-          let newCount = 0;
-          this.parsedEntries.forEach(entry => {
-            if (entry.time) { newCount += 1; return; }
-            const k = this.firstCharKey(entry.name);
-            counts.set(k, (counts.get(k) || 0) + 1);
-          });
-          const groups = [{ key: '_', label: 'New', count: newCount }];
-          for (const k of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
-            groups.push({ key: k, label: k, count: counts.get(k) || 0 });
-          }
-          if (counts.get('#')) groups.push({ key: '#', label: '#', count: counts.get('#') });
-          return groups;
-        },
-        setMode(m) {
-          this.mode = m;
-          if (m === 'browse' && !this.selectedGroup) {
-            const first = this.browseGroups().find(g => g.count > 0);
-            this.selectedGroup = first ? first.key : '';
-            this.browsePage = 1;
-          }
-        },
-        setBrowseGroup(key) {
-          this.selectedGroup = this.selectedGroup === key ? '' : key;
-          this.browsePage = 1;
-        },
-        browseEntriesAll() {
-          if (this.selectedGroup === '_') {
-            return this.parsedEntries.filter(entry => !!entry.time).slice()
-              .sort((a, b) => Number(b.time) - Number(a.time));
-          }
-          return this.parsedEntries
-            .filter(entry => !entry.time && this.firstCharKey(entry.name) === this.selectedGroup)
-            .slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
-        },
-        browseTotalPages() {
-          return Math.max(1, Math.ceil(this.browseEntriesAll().length / BROWSE_PAGE_SIZE));
-        },
-        browsePageEntries() {
-          const start = (this.browsePage - 1) * BROWSE_PAGE_SIZE;
-          return this.browseEntriesAll().slice(start, start + BROWSE_PAGE_SIZE);
-        },
-        browsePrev() {
-          if (this.browsePage > 1) this.browsePage--;
-        },
-        browseNext() {
-          if (this.browsePage < this.browseTotalPages()) this.browsePage++;
-        },
-        init() {
-          if (this.initialized) return;
-          this.initialized = true;
-          this.loadFiles();
-        },
-        async loadFiles() {
-          const baseUrl = this.baseDownloadUrl + 'db/';
-          const letters = 'abcdefghijklmnopqrstuvwxyz0123456789_';
-          // reset progress state
-          this.parsedEntries = [];
-          this.itemsCount = 0;
-          this.loaded = false;
-          this.totalLetters = letters.length;
-
-          for (const ch of letters) {
-            this.currentLetter = ch;
-            try {
-              const res = await fetch(`${baseUrl}${ch}.csv`);
-              if (res.ok) {
-                const txt = await res.text();
-                const lines = txt.split('\n').filter(l => l.trim());
-                for (const line of lines) {
-                  const parts = line.split(';');
-                  if (parts.length === 6) {
-                    // remove carriage returns, trim whitespace, then strip surrounding quotes
-                    const cleaned = parts.map(s => s.replace(/\r/g, '').trim().replace(/^"|"$/g, ''));
-                    const [f1, , f3, , f5, f6] = cleaned;
-                    const entry = { name: f1, time: f3 || null, label: f5, path: f6 };
-                    if (this.currentLetter === '_') {
-                      // only dedupe for underscore file
-                      if (!this.parsedEntries.some(e => e.name === entry.name && e.time === entry.time && e.label === entry.label && e.path === entry.path)) {
-                        this.parsedEntries.push(entry);
-                        this.itemsCount = this.parsedEntries.length;
-                      }
-                    } else {
-                      this.parsedEntries.push(entry);
-                      this.itemsCount = this.parsedEntries.length;
-                    }
-                  }
-                }
-              }
-            } catch (e) {
-              // ignore missing or inaccessible files
-            }
-          }
-          this.currentLetter = '';
-          // collect unique labels
-          const set = new Set(this.parsedEntries.map(e => e.label).filter(Boolean));
-          this.labels = Array.from(set).sort();
-          this.loaded = true;
-        }
-        ,
-        // Load folders under currentFolder
-        async loadFolders() {
+        async loadGames() {
+          this.state = 'loading';
+          this.progress = 0;
           try {
-            const res = await fetch(`/folder.cgi?folder=${encodeURIComponent(this.currentFolder)}`);
-            let list = [];
-            if (res.ok) {
-              list = await res.json();
-            }
-            this.folderList = list;
-            // add parent link if not root, always
-            if (this.currentFolder !== '/') {
-              this.folderList.unshift('..');
-            }
-          } catch (e) {
-            this.folderList = [];
-          }
-        },
-        // Open browser for a given start folder
-        openBrowser(filePath) {
-          this.selectedFile = filePath;
-          this.currentFolder = '/';
-          this.folderBrowserOpen = true;
-          this.loadFolders();
-        },
-        // Navigate into a folder or up
-        async changeFolder(name) {
-          if (name === '..') {
-            // move up one level
-            const parts = this.currentFolder.replace(/\/$/, '').split('/');
-            parts.pop();
-            const newPath = parts.join('/');
-            this.currentFolder = newPath ? newPath : '/';
-          } else {
-            this.currentFolder = this.currentFolder.replace(/\/$/, '') + '/' + name;
-          }
-          await this.loadFolders();
-        },
-        closeBrowser() {
-          this.folderBrowserOpen = false;
-          this.folderList = [];
-        },
-        clearRemoteDownloadPollTimer() {
-          if (this.remoteDownloadPollTimer) {
-            clearTimeout(this.remoteDownloadPollTimer);
-            this.remoteDownloadPollTimer = null;
-          }
-        },
-        resetRemoteDownloadState() {
-          this.clearRemoteDownloadPollTimer();
-          this.remoteDownloadVisible = false;
-          this.remoteDownloadFolder = '/';
-          this.remoteDownloadUrl = '';
-          this.remoteDownloadStatus = 'idle';
-        },
-        remoteDownloadStatusMessage() {
-          switch (this.remoteDownloadStatus) {
-            case 'requested':
-              return 'Queued. The device will start the transfer shortly.';
-            case 'not_started':
-              return 'Preparing the remote download.';
-            case 'started':
-              return 'Connecting to the remote server.';
-            case 'in_progress':
-              return 'Downloading to the microSD card…';
-            default:
-              return 'Waiting for the download to finish.';
-          }
-        },
-        scheduleRemoteDownloadPoll(delay = 1000) {
-          this.clearRemoteDownloadPollTimer();
-          this.remoteDownloadPollTimer = setTimeout(() => this.pollRemoteDownload(), delay);
-        },
-        async pollRemoteDownload() {
-          try {
-            const res = await fetch('/download_status.cgi', { cache: 'no-store' });
-            const result = res.ok ? await res.json() : { error: 'unable to read download status' };
-            if (result.error) {
-              this.resetRemoteDownloadState();
-              this.showBanner('Download status failed: ' + result.error, 'error');
-              return;
-            }
-            this.remoteDownloadStatus = result.status || 'idle';
-            this.remoteDownloadFolder = result.folder || this.remoteDownloadFolder;
-            this.remoteDownloadUrl = result.url || this.remoteDownloadUrl;
-            if (this.remoteDownloadStatus === 'failed') {
-              this.resetRemoteDownloadState();
-              this.showBanner(result.error || 'Download failed.', 'error');
-              return;
-            }
-            if (this.remoteDownloadStatus === 'idle' || this.remoteDownloadStatus === 'completed') {
-              this.resetRemoteDownloadState();
-              return;
-            }
-            this.scheduleRemoteDownloadPoll(1000);
-          } catch (_) {
-            this.resetRemoteDownloadState();
-            this.showBanner('Download status failed', 'error');
-          }
-        },
-        async startRemoteDownload(url, folder = this.currentFolder || '/') {
-          const sourceUrl = String(url || '').trim();
-          const targetFolder = folder || '/';
-          if (!sourceUrl) return;
-          if (this.remoteDownloadVisible) {
-            this.showBanner('A download is already in progress.', 'warning');
+            const list = await Store.load(STORE, (done, total) => { this.progress = Math.round(100 * done / total); });
+            all = list.games;
+            fresh = list.fresh;
+          } catch (error) {
+            this.errorKind = error.kind || 'damaged';
+            this.state = 'failed';
             return;
           }
-          try {
-            const res = await fetch(`/download.cgi?folder=${encodeURIComponent(targetFolder)}` +
-              `&url=${encodeURIComponent(sourceUrl)}`, { cache: 'no-store' });
-            const result = res.ok ? await res.json() : { error: 'unable to start download' };
-            if (result.error) {
-              this.showBanner('Download failed to start: ' + result.error, 'error');
-              return;
-            }
-            this.closeBrowser();
-            this.remoteDownloadFolder = result.folder || targetFolder;
-            this.remoteDownloadUrl = result.url || sourceUrl;
-            this.remoteDownloadStatus = result.status || 'requested';
-            this.remoteDownloadVisible = true;
-            this.scheduleRemoteDownloadPoll(600);
-          } catch (_) {
-            this.showBanner('Download failed to start', 'error');
+          this.total = all.length;
+          this.hasNew = fresh.length > 0;
+          this.state = 'ready';
+          this.route();
+        },
+        // The address says what is shown, so Back works and a view can be
+        // kept: #new, #A (0 for numbers), #find=xenon, #game=1ECD37AB. One crew's
+        // games are #crew=D-Bug, #A&crew=D-Bug, #find=xenon&crew=D-Bug
+        route() {
+          if (this.state !== 'ready') return;
+          const address = location.hash.slice(1), text = s => { try { return decodeURIComponent(s); } catch (_) { return s; } };
+          const [, what, crew = ''] = /^(.*?)(?:(?:^|&)crew=([^&]*))?$/.exec(address);
+          const hash = text(what);
+          this.crew = all.some(g => g.crew === text(crew)) ? text(crew) : '';
+          const games = this.crew ? all.filter(g => g.crew === this.crew) : all;
+          this.crews = Store.crews(all);
+          this.counts = {};
+          for (const game of games) this.counts[game.letter] = (this.counts[game.letter] || 0) + 1;
+          const known = hash.length === 1 && this.letters.includes(hash) && (this.crew || this.counts[hash]);
+          if (address !== at) {
+            left[at] = scrollY;
+            const top = hash.startsWith('game=') ? 0 : left[address] || 0;
+            this.$nextTick(() => scrollTo(0, top));
+            at = address;
           }
+          const game = hash.startsWith('game=') && all.find(g => Store.hex(g.id) === hash.slice(5));
+          if (game) {
+            this.view = 'game';
+            this.query = '';
+            this.shown = all.filter(g => g.set === game.set && g !== game).map(g => ({ game: g }));
+            this.found = this.shown.length;
+            this.openGame(game);
+            return;
+          }
+          this.opened = [];
+          if (hash.startsWith('find=')) {
+            this.view = 'find';
+            this.query = hash.slice(5);
+            const found = Store.search(all, this.query);
+            this.crews = this.crewsIn(found);
+            this.list(found.filter(g => !this.crew || g.crew === this.crew));
+            return;
+          }
+          this.query = '';
+          if (this.crew && !known) {
+            this.view = 'crew';
+            this.list(Store.byNumber(games));
+            return;
+          }
+          if (this.hasNew && (hash === 'new' || !known)) {
+            this.view = 'new';
+            this.shown = fresh;
+          } else {
+            this.view = 'letter';
+            this.letter = known ? hash : [...this.letters].find(l => l !== '0' && this.counts[l]) || '0';
+            this.crews = this.crewsIn(all.filter(game => game.letter === this.letter));
+            this.shown = games.filter(game => game.letter === this.letter).map(game => ({ game }));
+          }
+          this.found = this.shown.length;
+        },
+        list(games) {
+          listed = games;
+          this.found = games.length;
+          this.shown = games.slice(0, long[at] || STEP).map(game => ({ game }));
+        },
+        showMore() {
+          const first = this.shown.length;
+          long[at] = first + STEP;
+          this.list(listed);
+          // The button may be gone: the keyboard goes on at the first new game
+          this.$nextTick(() => document.querySelectorAll('.games-grid .game-card')[first].focus({ preventScroll: true }));
+        },
+        // Every crew keeps its place, with how many of these games it has
+        crewsIn(games) {
+          const here = new Map(Store.crews(games).map(c => [c.name, c.games]));
+          return Store.crews(all).map(c => ({ name: c.name, games: here.get(c.name) || 0 }));
+        },
+        // The same letter or search, of another crew or of all
+        crewAddress(crew) {
+          const what = this.view === 'letter' ? this.letter : this.view === 'find' ? 'find=' + encodeURIComponent(this.query) : '';
+          return '#' + ([what, crew && 'crew=' + encodeURIComponent(crew)].filter(Boolean).join('&') || 'new');
+        },
+        typed() {
+          const hash = [this.query.trim() && 'find=' + encodeURIComponent(this.query), this.crew && 'crew=' + encodeURIComponent(this.crew)]
+            .filter(Boolean).join('&');
+          // One step of Back leaves the search, not one per key
+          history[this.view === 'find' ? 'replaceState' : 'pushState'](null, '', '#' + hash);
+          this.route();
+        },
+        letterName(letter) { return letter === '0' ? '0–9' : letter; },
+        heading() {
+          if (this.view === 'game') return this.disks.length > 1 ? 'Also on these disks' : 'Also on this disk';
+          if (this.view === 'new') return 'New homebrew';
+          if (this.view === 'crew') return this.crew;
+          const what = this.view === 'find' ? `“${this.query.trim()}”` : this.letter === '0' ? 'Numbers and symbols' : this.letter;
+          return this.crew ? `${what} · ${this.crew}` : what;
+        },
+        note() {
+          if (this.view === 'new') return 'The latest homebrew games, newest first.';
+          if (this.view === 'find' && this.found > this.shown.length) {
+            return `The first ${this.shown.length}. Add a word to narrow the search.`;
+          }
+          if (this.view === 'crew' && this.found > this.shown.length) return `The first ${this.shown.length}, by collection number.`;
+          return '';
+        },
+        nothing() {
+          if (this.view !== 'find') return 'This crew has no game with this letter.';
+          return this.crews.some(c => c.games) ? `${this.crew} has nothing with these words. Other crews have.` : 'No game, publisher or disk has these words.';
+        },
+        about(game) { return [game.publisher, game.year || ''].filter(Boolean).join(' · '); },
+        day(date) { return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' }); },
+        // --- A game and its disks
+        async openGame(game) {
+          this.opened = [game];
+          this.text = {};
+          this.disksFailed = '';
+          if (this.job && this.job.id === game.id) {
+            this.disks = this.job.disks;
+          } else {
+            this.disks = [];
+          }
+          const still = () => this.opened[0]?.id === game.id;
+          if (game.txt !== null) {
+            Store.read(STORE + Store.textPath(game), b => Store.parseText(b, game.txt))
+              .then(text => { if (still()) this.text = text; }, () => {});
+          }
+          if (this.disks.length) return;
+          try {
+            const disks = await Store.read(STORE + Store.setPath(game),
+              b => Store.parseSet(b, game.set, game.disks, game.setCrc));
+            // Leaving a game and coming back asks twice: the first answer counts
+            if (!still()) return;
+            this.disksFailed = '';
+            if (!this.disks.length) this.disks = disks.map(d => ({ ...d, name: Store.cardName(d.label), state: '', percent: 0, error: '' }));
+          } catch (error) {
+            if (still() && !this.disks.length) this.disksFailed = error.kind || 'damaged';
+          }
+        },
+        screens(game) {
+          return [['Title screen', Store.picturePath(game), game.pic], ['The game', Store.playPath(game), game.ply]]
+            .filter(([, , crc]) => crc !== null).map(([name, path, crc]) => ({ name, path, crc }));
+        },
+        // Verdicts of the collection's tests; the published disk is the patched one
+        facts(game) {
+          const says = ['', 'works', 'works, patched for the Multi-device', 'does not work'];
+          return [['Crew', game.number && game.crew], ['Collection number', game.number], ['Atari ST', says[game.st]], ['Atari STE', says[game.ste]],
+            ['Memory', game.ram ? (game.ram < 1024 ? `${game.ram} KB` : `${game.ram / 1024} MB`) : '']]
+            .filter(([, value]) => value).map(([name, value]) => ({ name, value }));
+        },
+        left() { return this.disks.filter(d => !['done', 'exists'].includes(d.state)); },
+        downloadLabel() {
+          if (this.disks.some(d => d.state === 'failed')) return 'Try again';
+          const left = this.left().length;
+          if (left < this.disks.length) return left === 1 ? 'Download the other disk' : `Download the other ${left} disks`;
+          return left === 1 ? 'Download to the card' : `Download the ${left} disks to the card`;
+        },
+        diskState(disk) {
+          return { waiting: 'Waiting', loading: `${disk.percent}%`, done: 'On the card', failed: disk.error,
+            exists: 'A file with this name is already on the card. It may hold your saved games.' }[disk.state] || '';
+        },
+        jobLine() {
+          if (!this.job) return '';
+          const now = this.job.disks.findIndex(d => d.state === 'loading');
+          return now < 0 ? '' : `${this.job.disks[now].name}, ${this.job.disks[now].percent}%`;
+        },
+        // One disk at a time: the device downloads one file, this page keeps the rest
+        async download(game, disks, replace = false) {
+          if (this.job) return;
+          this.job = { id: game.id, title: game.title, disks: this.disks, folder: this.folder, stopped: false };
+          const job = this.job;
+          for (const disk of disks) { disk.state = 'waiting'; disk.error = ''; }
+          for (const disk of disks) {
+            if (job.stopped) break;
+            await this.downloadDisk(disk, job.folder, replace);
+            if (disk.state === 'failed') break;
+          }
+          for (const disk of disks) if (disk.state === 'waiting') disk.state = '';
+          this.job = null;
+          if (this.opened[0]?.id !== game.id) {
+            const failed = disks.find(d => d.state === 'failed'), kept = disks.filter(d => d.state === 'exists').length;
+            const says = failed ? `${game.title}: ${failed.name} is not on the card. ${failed.error}.`
+              : kept ? `${game.title}: ${kept} of ${disks.length} disks were already on the card, and were kept.`
+                : disks.every(d => d.state === 'done') ? '' : `${game.title}: stopped, not every disk is on the card.`;
+            this.showBanner(says || `${game.title} is on the card.`, says ? 'warning' : 'success');
+          }
+        },
+        async downloadDisk(disk, folder, replace) {
+          disk.state = 'loading';
+          disk.percent = 0;
+          try {
+            const { path, name, size, crc } = disk;
+            const query = new URLSearchParams({ folder, path, name, size, crc: Store.hex(crc) });
+            if (replace) query.set('replace', 1);
+            const { id, error, exists } = await ask('/store_get.cgi?' + query);
+            if (exists) { disk.state = 'exists'; return; }
+            if (error) throw new Error(error);
+            for (;;) {
+              await pause(500);
+              const now = await ask('/download_status.cgi', 10);
+              if (now.done === id) { disk.state = 'done'; return; }
+              if (now.id !== id) throw new Error('Another download took its place');
+              if (now.status === 'failed') throw new Error(now.error);
+              disk.percent = Math.min(99, Math.floor(100 * now.received / size));
+            }
+          } catch (error) {
+            disk.error = error.message;
+            disk.state = 'failed';
+          }
+        },
+        // --- The folder of the card
+        async pickFolder(folder) {
+          this.picking = true;
+          this.pickedFolder = folder;
+          this.folders = [];
+          this.foldersFailed = false;
+          this.$nextTick(() => document.getElementById('picker').focus());
+          const list = await ask('/folder.cgi?folder=' + encodeURIComponent(folder), 3).catch(() => null);
+          if (this.pickedFolder !== folder) return;
+          this.foldersFailed = !Array.isArray(list);
+          // The order of the File Manager's list
+          this.folders = this.foldersFailed ? [] : list.sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1));
+        },
+        parentFolder() { return this.pickedFolder.replace(/\/[^/]*$/, '') || '/'; },
+        useFolder() {
+          if (this.folder !== this.pickedFolder) for (const disk of this.disks) disk.state = '';
+          this.folder = this.pickedFolder;
+          this.picking = false;
+        },
+        picture(canvas, path, crc) {
+          canvas.picture = { path, crc };
+          pictures.observe(canvas);
         },
         showBanner(message, type = 'info') {
           this.bannerMessage = message;
@@ -445,11 +417,9 @@
       };
     }
   </script>
-
-
 </head>
 
-<body class="browser-page" x-data="appManager()" x-init="init()">
+<body class="browser-page" x-data="appManager()">
   <header class="app-header">
     <div class="app-header-inner">
       <div class="app-header-copy">
@@ -468,8 +438,7 @@
     <div class="app-nav-inner">
       <a href="#" class="app-nav-link is-active" aria-current="page">Floppy DB</a>
       <a href="/fmanager_home.shtml" class="app-nav-link" @click="navMenuOpen = false">File Manager</a>
-      <a href="https://docs.sidecartridge.com/sidecartridge-multidevice/publicfloppydb/#how-to-contribute"
-        target="_blank" class="app-nav-link" @click="navMenuOpen = false">Contribute</a>
+      <a href="#" class="app-nav-link" @click.prevent="navMenuOpen = false; openContribute()">Contribute</a>
       <a href="https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/browser/" target="_blank"
         class="app-nav-link" @click="navMenuOpen = false">Help</a>
       <a href="#" class="app-nav-link app-nav-link-booster" :class="{'is-disabled': returningToBooster}"
@@ -480,239 +449,154 @@
 
   <!-- Main Content Area -->
   <main class="main-content browser-main">
-    <section class="browser-hero">
-      <div class="browser-hero-copy">
-        <span class="browser-kicker">Public Floppy Database</span>
-        <h2>Explore new homebrew software alongside the timeless classics.</h2>
-        <p>
-          The database moves in two directions: fresh uploads and the classic releases preserved in crew collections.
-          Use What&apos;s New for the latest arrivals, and the search engine to revisit old favorites.
-        </p>
-      </div>
-      <div class="browser-stat-grid">
-        <div class="browser-stat-card">
-          <span>Recent</span>
-          <strong x-text="parsedEntries.filter(entry => !!entry.time).length"></strong>
-        </div>
-        <div class="browser-stat-card">
-          <span>Archive</span>
-          <strong x-text="parsedEntries.filter(entry => !entry.time).length"></strong>
-        </div>
-        <div class="browser-stat-card">
-          <span>Labels</span>
-          <strong x-text="labels.length"></strong>
-        </div>
-      </div>
-    </section>
-    <div x-show="bannerVisible" class="banner" :class="{
-      'banner-success': bannerType === 'success',
-      'banner-error': bannerType === 'error',
-      'banner-warning': bannerType === 'warning',
-      'banner-info': bannerType === 'info'
-    }">
+    <div x-show="bannerVisible" x-cloak class="banner" :class="'banner-' + bannerType">
       <i :class="bannerIconClass()"></i>
       <span x-text="bannerMessage"></span>
       <button class="banner-close" aria-label="Close" @click="closeBanner()">&times;</button>
     </div>
-    <!-- SD card found. Display search results -->
     <div x-show="<!--#SDCARDB--> === true">
-      <div x-show="!loaded" class="browser-loading">
-        <div class="browser-loading-card">
-          <i class="fas fa-spinner fa-spin"></i>
-          <div>
-            <strong>Indexing floppy database…</strong>
-            <p>Loaded <span x-text="itemsCount"></span> items so far.</p>
-          </div>
+      <div x-show="state === 'loading'" class="browser-loading-card" role="status">
+        <i class="fas fa-spinner fa-spin"></i>
+        <div>
+          <strong>Loading the list of games…</strong>
+          <p><span x-text="progress"></span>%</p>
         </div>
       </div>
-      <div x-show="loaded" class="browser-shell">
-        <div class="mode-toggle" role="tablist" aria-label="View mode">
-          <button type="button" class="mode-tab" :class="{'is-active': mode === 'search'}"
-            @click="setMode('search')">Search by title</button>
-          <button type="button" class="mode-tab" :class="{'is-active': mode === 'browse'}"
-            @click="setMode('browse')">Browse A–Z</button>
-        </div>
-
-        <div x-show="mode === 'search'">
-        <section class="browser-filter-panel">
-          <div class="browser-search-row">
-            <label class="browser-search-field">
-              <i class="fas fa-magnifying-glass"></i>
-              <input type="text" x-model="search" placeholder="Search by title…"
-                title="Search by application title" />
-            </label>
-            <button type="button" class="pure-button" x-show="hasActiveFilters()" @click="clearFilters()">Clear
-              Filters</button>
-          </div>
-          <div class="browser-taxonomy">
-            <button type="button" class="taxonomy-chip" :class="{'active': !selectedLabel}"
-              @click="selectedLabel = ''">
-              <span>All Labels</span>
-              <strong x-text="parsedEntries.filter(entry => entryMatchesFilters(entry, false)).length"></strong>
-            </button>
-            <template x-for="label in taxonomyLabels()" :key="label.name">
-              <button type="button" class="taxonomy-chip" :class="{'active': selectedLabel === label.name}"
-                @click="selectedLabel = selectedLabel === label.name ? '' : label.name">
-                <span x-text="label.name"></span>
-                <strong x-text="label.count"></strong>
-              </button>
+      <div x-show="state === 'failed'" x-cloak class="games-failed" role="alert">
+        <h2 x-show="errorKind === 'network'">The list of games can’t be loaded</h2>
+        <p x-show="errorKind === 'network'">Your browser reads it from the internet, not from the Multi-device. Check
+          this computer’s connection and try again.</p>
+        <h2 x-show="errorKind === 'layout'">This app needs an update</h2>
+        <p x-show="errorKind === 'layout'">The list of games has changed to a format that this version can’t read.
+          Return to Booster and update File and Download Manager.</p>
+        <h2 x-show="errorKind === 'damaged'">The list of games arrived incomplete</h2>
+        <p x-show="errorKind === 'damaged'">It may be being updated right now. Try again in a few minutes.</p>
+        <button type="button" class="pure-button pure-button-primary" @click="loadGames()">Try again</button>
+      </div>
+      <div x-show="state === 'ready'" x-cloak>
+        <section class="games-search">
+          <label class="browser-search-field">
+            <i class="fas fa-search"></i>
+            <input type="search" x-model="query" @input.debounce.150ms="typed()" autocomplete="off"
+              aria-label="Search by title, publisher or disk"
+              :placeholder="`Search ${total.toLocaleString()} games by title, publisher or disk`">
+          </label>
+          <div class="games-letters">
+            <a href="#new" x-show="hasNew" class="games-letter games-letter-new"
+              :class="{'is-active': view === 'new'}">New</a>
+            <template x-for="l in letters" :key="l">
+              <a :href="counts[l] ? '#' + l + (crew && '&crew=' + encodeURIComponent(crew)) : null" class="games-letter" x-text="letterName(l)"
+                :class="{'is-active': view === 'letter' && letter === l, 'is-disabled': !counts[l]}"></a>
             </template>
           </div>
-          <p class="browser-summary" x-text="summaryText()"></p>
-        </section>
-
-        <section class="browser-section">
-          <div class="browser-section-head">
-            <div>
-              <span class="browser-section-kicker">Recent</span>
-              <h3>What’s New</h3>
-            </div>
-            <span class="browser-count-badge" x-text="filteredNewEntries().length"></span>
-          </div>
-          <p class="browser-section-copy" x-text="recentSectionDescription()"></p>
-          <template x-if="recentDisplayEntries().length > 0">
-            <div class="browser-card-grid">
-              <template x-for="(entry, idx) in recentDisplayEntries()" :key="entry.path + '-recent-' + idx">
-                <article class="browser-entry-card browser-entry-featured">
-                  <div class="browser-entry-featured-main">
-                    <div class="browser-entry-topline">
-                      <span class="browser-entry-date" x-text="formatEntryTime(entry.time)"></span>
-                      <span class="browser-entry-tag" x-show="entry.label" x-text="entry.label"></span>
-                    </div>
-                    <h4 x-text="entry.name"></h4>
-                    <p class="browser-entry-path" x-text="entry.path"></p>
-                  </div>
-                  <div class="browser-entry-actions browser-entry-actions-rail">
-                    <button type="button" class="browser-download-button"
-                      @click.prevent.stop="openBrowser(entry.path)" aria-label="Download to folder">
-                      <span class="fas fa-download" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                </article>
-              </template>
-            </div>
-          </template>
-          <p class="browser-inline-note" x-show="recentResultsTruncated()">Showing the first recent matches. Narrow the
-            search or choose a taxonomy chip to focus the list.</p>
-          <template x-if="recentDisplayEntries().length === 0">
-            <div class="browser-empty-state">
-              <i class="fas fa-box-open"></i>
-              <p>No recent arrivals match the current filters.</p>
-            </div>
-          </template>
-        </section>
-
-        <section class="browser-section browser-section-archive">
-          <div class="browser-section-head">
-            <div>
-              <span class="browser-section-kicker">Archive</span>
-              <h3>Main Catalog</h3>
-            </div>
-            <span class="browser-count-badge" x-text="filteredArchiveEntries().length"></span>
-          </div>
-          <p class="browser-section-copy" x-text="archiveSectionDescription()"></p>
-          <template x-if="archiveExploreEnabled() && archiveDisplayEntries().length > 0">
-            <div class="browser-list">
-              <template x-for="(entry, idx) in archiveDisplayEntries()" :key="entry.path + '-archive-' + idx">
-                <article class="browser-entry-row">
-                  <div class="browser-entry-row-main">
-                    <div class="browser-entry-row-title">
-                      <h4 x-text="entry.name"></h4>
-                      <span class="browser-entry-tag" x-show="entry.label" x-text="entry.label"></span>
-                    </div>
-                    <p class="browser-entry-path" x-text="entry.path"></p>
-                  </div>
-                  <div class="browser-entry-actions browser-entry-actions-rail">
-                    <button type="button" class="browser-download-button"
-                      @click.prevent.stop="openBrowser(entry.path)" aria-label="Download to folder">
-                      <span class="fas fa-download" aria-hidden="true"></span>
-                    </button>
-                  </div>
-                </article>
-              </template>
-            </div>
-          </template>
-          <p class="browser-inline-note" x-show="archiveExploreEnabled() && archiveResultsTruncated()">Showing the first
-            80 archive matches. Refine the search or taxonomy to narrow it down.</p>
-          <template x-if="!archiveExploreEnabled()">
-            <div class="browser-empty-state browser-empty-state-muted">
-              <i class="fas fa-tags"></i>
-              <p>Use the search box or taxonomy chips to explore the full archive without flooding the page.</p>
-            </div>
-          </template>
-          <template x-if="archiveExploreEnabled() && archiveDisplayEntries().length === 0">
-            <div class="browser-empty-state">
-              <i class="fas fa-folder-open"></i>
-              <p>No archive entries match the current filters.</p>
-            </div>
-          </template>
-        </section>
-        </div>
-
-        <div x-show="mode === 'browse'">
-          <section class="browser-section">
-            <div class="browser-section-head">
-              <div>
-                <span class="browser-section-kicker">Browse</span>
-                <h3>By letter or number</h3>
-              </div>
-              <span class="browser-count-badge" x-show="selectedGroup" x-text="browseEntriesAll().length"></span>
-            </div>
-            <p class="browser-section-copy">Pick a letter or number to look through the catalog, one page at a time.</p>
-            <div class="browse-az">
-              <template x-for="g in browseGroups()" :key="g.key">
-                <button type="button" class="browse-az-btn"
-                  :class="{'is-active': selectedGroup === g.key, 'is-disabled': g.count === 0, 'browse-az-new': g.key === '_'}"
-                  :disabled="g.count === 0" @click="setBrowseGroup(g.key)" :title="g.count + ' items'"
-                  x-text="g.label"></button>
-              </template>
-            </div>
-            <template x-if="!selectedGroup">
-              <div class="browser-empty-state browser-empty-state-muted">
-                <i class="fas fa-hand-pointer"></i>
-                <p>Pick a letter or number above to start browsing.</p>
-              </div>
+          <div class="games-crews" role="group" aria-label="Crew">
+            <a :href="crewAddress('')" class="games-crew" :class="{'is-active': !crew}" :aria-current="!crew">All</a>
+            <template x-for="c in crews" :key="c.name">
+              <a :href="c.games ? crewAddress(c.name) : null" class="games-crew" :aria-current="crew === c.name"
+                :class="{'is-active': crew === c.name}"><span x-text="c.name"></span>
+                <small x-text="' ' + c.games.toLocaleString()"></small></a>
             </template>
-            <template x-if="selectedGroup && browsePageEntries().length > 0">
-              <div>
-                <div class="browser-list">
-                  <template x-for="(entry, idx) in browsePageEntries()" :key="entry.path + '-browse-' + idx">
-                    <article class="browser-entry-row">
-                      <div class="browser-entry-row-main">
-                        <div class="browser-entry-row-title">
-                          <span class="browser-entry-date" x-show="entry.time"
-                            x-text="formatEntryTime(entry.time)"></span>
-                          <h4 x-text="entry.name"></h4>
-                          <span class="browser-entry-tag" x-show="entry.label" x-text="entry.label"></span>
-                        </div>
-                        <p class="browser-entry-path" x-text="entry.path"></p>
-                      </div>
-                      <div class="browser-entry-actions browser-entry-actions-rail">
-                        <button type="button" class="browser-download-button"
-                          @click.prevent.stop="openBrowser(entry.path)" aria-label="Download to folder">
-                          <span class="fas fa-download" aria-hidden="true"></span>
-                        </button>
-                      </div>
-                    </article>
+          </div>
+        </section>
+        <a class="games-job" x-show="job && opened[0]?.id !== job.id" :href="job && '#game=' + Store.hex(job.id)">
+          <i class="fas fa-spinner fa-spin"></i>
+          <span>Downloading <strong x-text="job?.title"></strong>: <span x-text="jobLine()"></span></span>
+        </a>
+        <template x-for="game in opened" :key="game.id">
+          <article class="game">
+            <h2 x-text="game.title" tabindex="-1"
+              x-init="requestAnimationFrame(() => $el.focus({ preventScroll: true }))"></h2>
+            <p class="games-note" x-show="about(game)" x-text="about(game)"></p>
+            <div class="game-screens" x-show="screens(game).length">
+              <template x-for="screen in screens(game)" :key="screen.path">
+                <span class="game-picture">
+                  <canvas width="0" height="0" role="img" :aria-label="screen.name"
+                    x-init="picture($el, screen.path, screen.crc)"></canvas>
+                </span>
+              </template>
+            </div>
+            <p x-show="text.description" x-text="text.description"></p>
+            <dl class="game-facts">
+              <template x-for="fact in facts(game)" :key="fact.name">
+                <div>
+                  <dt x-text="fact.name"></dt>
+                  <dd x-text="fact.value" x-show="fact.name !== 'Crew'"></dd>
+                  <dd x-show="fact.name === 'Crew'"><a :href="'#crew=' + encodeURIComponent(game.crew)" x-text="game.crew"></a></dd>
+                </div>
+              </template>
+              <div x-show="text.steps">
+                <dt>To start it</dt>
+                <dd x-text="text.steps"></dd>
+              </div>
+            </dl>
+            <section class="game-disks">
+              <h3 x-text="game.disks > 1 ? `${game.disks} disks` : 'Disk'"></h3>
+              <div x-show="disksFailed" role="alert">
+                <p x-text="disksFailed === 'network' ? 'The storage doesn’t answer, so the disks can’t be shown.'
+                  : 'The list of games has changed since this page was opened.'"></p>
+                <button type="button" class="pure-button" @click="disksFailed === 'network' ? openGame(game) : location.reload()"
+                  x-text="disksFailed === 'network' ? 'Try again' : 'Load it again'"></button>
+              </div>
+              <ul>
+                <template x-for="disk in disks" :key="disk.number">
+                  <li>
+                    <div class="game-disk">
+                      <span class="game-disk-name" x-text="disk.name"></span>
+                      <span class="games-note" x-show="disks.length > 1 && disk.number === game.diskNumber">the game is on this disk</span>
+                      <span class="game-disk-size" x-text="`${Math.round(disk.size / 1024)} KB`"></span>
+                    </div>
+                    <progress x-show="disk.state === 'loading'" max="100" :value="disk.percent"></progress>
+                    <p class="game-disk-state" :class="'is-' + disk.state" x-show="disk.state" x-text="diskState(disk)"
+                      :role="disk.state === 'loading' ? null : 'status'"></p>
+                    <button type="button" class="pure-button" x-show="disk.state === 'exists'" :disabled="!!job"
+                      @click="download(game, [disk], true)">Replace it</button>
+                  </li>
+                </template>
+              </ul>
+              <div class="game-download" x-show="disks.length">
+                <p>To the folder <strong x-text="folder"></strong>
+                  <button type="button" class="game-folder" :disabled="!!job" @click="pickFolder(folder)">Change</button>
+                </p>
+                <button type="button" class="pure-button pure-button-primary" x-show="!job && left().length"
+                  @click="download(game, left())" x-text="downloadLabel()"></button>
+                <button type="button" class="pure-button" x-show="job && job.id === game.id && disks.some(d => d.state === 'waiting')"
+                  :disabled="job?.stopped" @click="job.stopped = true"
+                  x-text="job?.stopped ? 'Stopping after this disk' : 'Stop after this disk'"></button>
+                <p class="games-note" x-show="job && job.id !== game.id">Another game is being downloaded.</p>
+              </div>
+            </section>
+          </article>
+        </template>
+        <section x-show="view !== 'game' || found">
+          <div class="games-heading">
+            <h2 x-text="heading()"></h2>
+            <span class="browser-count-badge" x-text="found.toLocaleString()"></span>
+          </div>
+          <p class="games-note" x-show="note()" x-text="note()"></p>
+          <p class="games-note" x-show="!found && view !== 'game'"
+            x-text="nothing()"></p>
+          <div class="games-grid">
+            <template x-for="{ game, date } in shown" :key="game.id">
+              <a class="game-card" :href="'#game=' + Store.hex(game.id)">
+                <span class="game-picture">
+                  <span x-text="game.title" aria-hidden="true"></span>
+                  <template x-if="game.pic !== null">
+                    <canvas width="0" height="0" x-init="picture($el, Store.picturePath(game), game.pic)"></canvas>
                   </template>
-                </div>
-                <div class="browse-pager" x-show="browseTotalPages() > 1">
-                  <button type="button" class="pure-button" :disabled="browsePage <= 1"
-                    @click="browsePrev()">‹ Prev</button>
-                  <span class="browse-pager-info"
-                    x-text="'Page ' + browsePage + ' of ' + browseTotalPages() + ' (' + browseEntriesAll().length + ' items)'"></span>
-                  <button type="button" class="pure-button" :disabled="browsePage >= browseTotalPages()"
-                    @click="browseNext()">Next ›</button>
-                </div>
-              </div>
+                </span>
+                <strong x-text="game.title"></strong>
+                <span x-show="about(game)" x-text="about(game)"></span>
+                <span x-text="date ? day(date) : game.disk"></span>
+              </a>
             </template>
-          </section>
-        </div>
+          </div>
+          <button type="button" class="pure-button games-more" x-show="view !== 'game' && found > shown.length" @click="showMore()">Show more</button>
+        </section>
       </div>
     </div>
 
     <!-- No SD card found. -->
-    <div x-show="<!--#SDCARDB--> === false" class="banner banner-error">
+    <div x-show="<!--#SDCARDB--> === false" x-cloak class="banner banner-error">
       <i class="fas fa-exclamation-circle banner-icon"></i><!-- Error Icon -->
       <span>We couldn't detect a functional microSD card in the SD card slot. Please ensure you're using a microSD card
         formatted in exFAT or FAT32 and compatible with SDHC, SDXC, or SDUC standards. Once your card is ready, insert
@@ -723,6 +607,30 @@
     </div>
 
   </main>
+  <div x-show="picking" x-cloak class="modal" @keydown.escape.window="picking = false">
+    <div class="modal-overlay" @click="picking = false"></div>
+    <div class="modal-content" role="dialog" aria-modal="true" aria-label="Folder of the card" tabindex="-1" id="picker">
+      <h3>Folder of the card</h3>
+      <p><strong x-text="pickedFolder"></strong></p>
+      <p x-show="foldersFailed" role="alert">The Multi-device can’t show this folder. Check that it is on, and that the
+        card is in it.</p>
+      <ul class="folder-list">
+        <li x-show="pickedFolder !== '/'">
+          <button type="button" class="pure-button" @click="pickFolder(parentFolder())">..</button>
+        </li>
+        <template x-for="name in folders" :key="name">
+          <li>
+            <button type="button" class="pure-button" x-text="name"
+              @click="pickFolder(pickedFolder.replace(/\/$/, '') + '/' + name)"></button>
+          </li>
+        </template>
+      </ul>
+      <div class="modal-buttons">
+        <button type="button" class="pure-button" @click="picking = false">Cancel</button>
+        <button type="button" class="pure-button pure-button-primary" :disabled="foldersFailed" @click="useFolder()">Use this folder</button>
+      </div>
+    </div>
+  </div>
   <div x-show="boosterConfirmVisible" x-cloak class="modal">
     <div class="modal-overlay" @click="closeBoosterConfirm()"></div>
     <div class="modal-content booster-confirm-modal">
@@ -749,44 +657,6 @@
       </div>
     </div>
   </div>
-  <!-- Folder Browser Modal -->
-  <div x-show="folderBrowserOpen" x-cloak class="modal">
-    <div class="modal-overlay" @click="closeBrowser()"></div>
-    <div class="modal-content">
-      <h3>Select Destination Folder</h3>
-      <p><strong>Current:</strong> <span x-text="currentFolder"></span></p>
-      <ul class="folder-list">
-        <template x-for="f in folderList" :key="f">
-          <li>
-            <button type="button" class="pure-button" @click="changeFolder(f)">
-              <span x-text="f"></span>
-            </button>
-          </li>
-        </template>
-      </ul>
-      <div class="modal-buttons">
-        <button type="button" class="pure-button pure-button-primary"
-          @click="startRemoteDownload(baseDownloadUrl + selectedFile, currentFolder)">Download Here</button>
-        <button type="button" class="pure-button" @click="closeBrowser()">Cancel</button>
-      </div>
-    </div>
-  </div>
-  <div x-show="remoteDownloadVisible" x-cloak class="modal">
-    <div class="modal-overlay"></div>
-    <div class="modal-content booster-confirm-modal remote-download-modal">
-      <div class="remote-download-content">
-        <i class="fas fa-spinner fa-spin modal-info-icon remote-download-icon"></i>
-        <div>
-          <h3>Downloading…</h3>
-          <p>The selected image is being downloaded to the microSD card.</p>
-          <p><strong>Destination:</strong> <code x-text="remoteDownloadFolder || '/'"></code></p>
-          <p class="remote-download-source"><strong>Source:</strong> <code x-text="remoteDownloadUrl"></code></p>
-          <p class="remote-download-status" x-text="remoteDownloadStatusMessage()"></p>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Footer information in-page -->
   <footer class="footer">
     <p>&copy; 2025-26 GOODDATA LABS SLU. All rights reserved.</p>

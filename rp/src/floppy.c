@@ -79,6 +79,11 @@ static FRESULT buildPath(const char *folder, const char *filename, char *path,
   return FR_OK;
 }
 
+// f_stat() knows no root folder, which always exists
+static bool folderExists(const char *folder) {
+  return folder[strspn(folder, "/")] == '\0' || f_stat(folder, NULL) == FR_OK;
+}
+
 static FRESULT writeExact(FIL *file, const void *buffer, UINT len) {
   UINT written = 0;
   FRESULT fr = f_write(file, buffer, len, &written);
@@ -283,7 +288,7 @@ FRESULT floppy_createSTImage(const char *folder, char *stFilename, int nTracks,
   }
 
   DPRINTF("Checking folder %s\n", folder);
-  if (f_stat(folder, NULL) != FR_OK) {
+  if (!folderExists(folder)) {
     DPRINTF("Folder %s not found!\n", folder);
     return FR_NO_PATH;
   }
@@ -449,7 +454,7 @@ FRESULT floppy_MSA2ST(const char *folder, char *msaFilename, char *stFilename,
     return FR_INVALID_PARAMETER;
   }
 
-  if (f_stat(folder, NULL) != FR_OK) return FR_NO_PATH;
+  if (!folderExists(folder)) return FR_NO_PATH;
 
   src_path = allocPathBuffer();
   dest_path = allocPathBuffer();
@@ -641,10 +646,7 @@ FRESULT floppy_ST2MSA(const char *folder, char *stFilename, char *msaFilename,
     return FR_INVALID_PARAMETER;
   }
 
-  fr = f_stat(folder, NULL);
-  if (fr != FR_OK) {
-    return FR_NO_PATH;
-  }
+  if (!folderExists(folder)) return FR_NO_PATH;
 
   src_path = allocPathBuffer();
   dest_path = allocPathBuffer();

@@ -156,10 +156,16 @@
 #define LWIP_HTTPD_SSI_MULTIPART 1
 #define LWIP_HTTPD_DYNAMIC_HEADERS 0
 #define LWIP_HTTPD_SUPPORT_POST 1
-#define LWIP_HTTPD_SUPPORT_11_KEEPALIVE 1
+// Off: no answer says its length, so a browser only knows that a file has ended
+// when httpd closes. With it on, that was at the time limit below.
+#define LWIP_HTTPD_SUPPORT_11_KEEPALIVE 0
 #define LWIP_HTTPD_FILE_STATE 1
 #define LWIP_HTTPD_FS_ASYNC_READ 1
 #define HTTPD_POLL_INTERVAL 1
+// Polls (500 ms each) without traffic before httpd closes a connection. lwIP's
+// 4 are meant for a poll every 2 s: here they were 2 s in all, and any pause of
+// the Wi-Fi ended an upload.
+#define HTTPD_MAX_RETRIES 40
 #define HTTPD_PRECALCULATED_CHECKSUM 1
 #define HTTPD_USE_MEM_POOL 1
 // Keep these below the working repo defaults to reduce RAM pressure with the

@@ -8,7 +8,7 @@ See also: `README.md` (user-facing behavior of the web UI) and `AGENTS.md` (agen
 
 **md-browser** — the SidecarTridge Multi-device **File & Download Manager** microfirmware app. It is a UF2 image that runs on a Raspberry Pi Pico W (RP2040) plugged into the Multi-device cartridge slot of an Atari ST / STE / MegaST(E). On the Atari it shows a QR-code boot screen; the real functionality lives in a **web interface** served by the RP2040 over Wi-Fi:
 
-- Browse/search the public Floppy Images Database and download images to the microSD card.
+- Floppy DB: browse/search the games of the public collection and download their disks to the microSD card.
 - Full microSD file manager (upload/download, rename, copy/move, delete, attributes, folders, upload-from-URL).
 - Create blank `.st`/`.st.rw` images, convert between `.MSA` and `.ST`, and browse/edit *inside* ST images like folders.
 - USB Mass Storage mode: the microSD mounts as a USB drive when VBUS is detected.
@@ -31,31 +31,37 @@ Top-level build is driven by `build.sh` in the repo root:
 Required host environment:
 - ARM GNU toolchain (`arm-none-eabi-*`) on PATH or via `PICO_TOOLCHAIN_PATH`.
 - **Perl** — CMake hard-fails without it (web-asset embedding).
-- `atarist-toolkit-docker` (`stcmd`) for the m68k target. `stcmd` needs a PTY; from a non-TTY context (CI, sub-shells) export `STCMD_NO_TTY=1` (the release workflow does this; the build workflow strips `-it` from `/usr/local/bin/stcmd` instead). Without it the m68k build can fail silently and a stale `BOOT.BIN`/`target_firmware.h` survives — the RP firmware builds fine but the ST shows garbage.
+- `atarist-toolkit-docker` (`stcmd`) for the m68k target. `stcmd` needs a PTY; from a non-TTY context (CI, sub-shells) export `STCMD_NO_TTY=1` (both CI workflows set it in `env:`). Without it the m68k build can fail silently and a stale `BOOT.BIN`/`target_firmware.h` survives — the RP firmware builds fine but the ST shows garbage.
 - SDK paths auto-set from the repo submodules if unset: `PICO_SDK_PATH`, `PICO_EXTRAS_PATH`, `FATFS_SDK_PATH`.
 
 Build flow (orchestrated by `build.sh`):
 1. Copies `version.txt` into `rp/` and `target/`.
 2. Atari ST target (`target/atarist/build.sh`): `stcmd make release` assembles `src/main.s` with VASM/vlink into `BOOT.BIN` (raw binary at `$FA0000`). A copy is padded to 64 KB (`FIRMWARE.IMG`; build aborts if larger) and `firmware.py` converts it to `rp/src/include/target_firmware.h` — a C byte array embedded in the RP firmware. **Any change under `target/` requires a root rebuild so this header stays in sync.**
-3. RP firmware (`rp/build.sh`): re-inits and re-pins submodules (pico-sdk `2.2.0`, pico-extras `sdk-2.2.0`, fatfs-sdk `v3.6.2`), sed-patches the fatfs-sdk submodule to enable `FF_USE_CHMOD`, runs CMake + make, produces `rp/dist/rp-<board>.uf2`.
+3. RP firmware (`rp/build.sh`): re-inits and re-pins the three SDK submodules, not `emu/emumd` (pico-sdk `2.2.0`, pico-extras `sdk-2.2.0`, fatfs-sdk `v3.6.2`), sed-patches the fatfs-sdk submodule to enable `FF_USE_CHMOD`, runs CMake + make, produces `rp/dist/rp-<board>.uf2`.
 4. Root script computes the MD5 and produces the final `dist/` artifacts.
 
 Flash for a quick test with `picotool load dist/<UUID>-<version>.uf2`.
 
 ### Build gotchas
-- **The build dirties the working tree by design**: `rp/build.sh` runs `git submodule update --init --recursive`, re-pins the submodule SHAs, and sed-patches `fatfs-sdk/src/include/ffconf.h` (leaving the `fatfs-sdk` submodule modified and moving `ffconf.h.bak` to the repo root). Do not commit these side effects, and never "clean them up" with `git restore`/`git clean`/`git submodule update` without explicit user approval — the tree may also hold the user's in-progress work.
+- **The build dirties the working tree by design**: `rp/build.sh` runs `git submodule update --init --recursive` on the three SDKs, re-pins the submodule SHAs, and sed-patches `fatfs-sdk/src/include/ffconf.h` (leaving the `fatfs-sdk` submodule modified and moving `ffconf.h.bak` to the repo root). Do not commit these side effects, and never "clean them up" with `git restore`/`git clean`/`git submodule update` without explicit user approval — the tree may also hold the user's in-progress work.
 - **CMake always runs with `-DCMAKE_BUILD_TYPE=Debug`** regardless of the `<build_type>` argument (the `$BUILD_TYPE` line in `rp/build.sh` is intentionally commented out). `<build_type>` only sets the `DEBUG_MODE`/`_DEBUG` macro (release silences UART stdio) and the dist filename.
 - FatFs config: the project-owned override `rp/src/ff/ffconf.h` wins over the submodule default via `target_include_directories(... BEFORE PRIVATE)` in `rp/src/CMakeLists.txt` (LFN, relative paths, chmod enabled). Edit that file, not the submodule (the submodule sed patch in `rp/build.sh` exists only because some fatfs-sdk translation units use the submodule's own copy).
 - `rp/src/fsdata_srv.c` is **generated** (see Web UI below) — never hand-edit it.
-- Downloads from the Floppy DB use plain HTTP: `FMANAGER_DOWNLOAD_HTTPS=0` in `rp/src/CMakeLists.txt`.
+- `FMANAGER_DOWNLOAD_HTTPS=1` (`rp/src/CMakeLists.txt`): downloads pick the scheme per URL at runtime — `https://` negotiates TLS (mbedTLS, `mbedtls_config.h`), `http://` stays plain. The flag **must stay defined before the first `add_subdirectory`**: it changes struct layouts in `httpc` and lwIP altcp, and a target compiled with a different value hard-faults on the first download.
+- `rp/build.sh` takes an optional third arg (`RELEASE_TYPE`); anything other than empty/`final` makes it read `version-<type>.txt` instead of `version.txt`.
 
 ### CI / release
 - `.github/workflows/build.yml` — builds `pico_w` Release on PR.
 - `.github/workflows/release.yml` — on `v*` tags: builds, creates a GitHub Release with the UF2 + JSON (release notes pull the top of `CHANGELOG.md` up to the first `---`), and uploads the artifacts to `s3://atarist.sidecartridge.com/`.
-- `make tag` tags HEAD with the contents of `version.txt` (already `v`-prefixed, e.g. `v2.0.0`) and pushes the tag, which triggers the release.
+- `make tag` tags HEAD with the contents of `version.txt` (already `v`-prefixed, e.g. `v2.1.1`) and pushes the tag, which triggers the release. It refuses if the tag already exists or if `CHANGELOG.md` has no `## <version>` section — so **update `CHANGELOG.md` and `version.txt` before tagging**.
+- Cutting the tag is the maintainer's call: prepare everything, then hand off. Don't run `make tag` (or `git tag`/`git push --tags`) yourself.
 
 ### Tests
-There is no test suite. Verification is: build succeeds, UF2 boots on hardware, manual interaction with the web UI and the serial debug console (UART, debug builds only).
+`tools/dev/check.sh` runs every automatic check in about a minute: the firmware's own C code, built for this computer and run in EmuMD's Hatari with an emulated Multi-device (`emu/README.md`), is driven through its web calls and its pages in headless Chrome. `tools/dev/emu.py` leaves one running for you to use. Add a test to `tools/dev/tests/` with every change of behaviour.
+
+EmuMD has no USB, no radio and this computer's memory, so an out-of-memory fault, the USB drive, speed and the bus timing are only true on the device: build it with `build.sh`, flash it, and use the web UI and the serial debug console (UART, debug builds only).
+
+A new `.c` file or library in `rp/src/` must be added to `mdfw.ini` as well as to `rp/src/CMakeLists.txt`.
 
 ## Architecture
 
@@ -82,14 +88,17 @@ Both sides derive offsets from their own constants — m68k in `main.s`, RP in `
 
 ### RP2040 side (`rp/src/`)
 - `main.c` — clock/voltage, `gconfig_init` + `aconfig_init` (jumping to the **Booster** app via `reset_jump_to_booster()` on failure), copies `target_firmware` into `ROM_IN_RAM`, `init_romemul(NULL, mngr_dma_irq_handler_lookup, false)`, then `mngr_init()`/`mngr_loop()`. **Don't add features to `main.c`.**
-- `mngr.c` — **the application core.** `mngr_init()` brings up network + SD, shows the QR screen (`display_mngr.c` + `qrcodegen/`), connects Wi-Fi (STA, 3 retries), starts the HTTP server, then runs the main loop: lwIP poll, protocol commands, USB mass-storage attach/detach on VBUS, the download state machine (`download_poll`), and background copy jobs (`copy_poll`). `APP_BOOSTER_START` (ESC on the ST, or `booster.cgi`) resets the Atari and jumps to Booster.
+- `mngr.c` — **the application core.** `mngr_init()` brings up network + SD, shows the QR screen (`display_mngr.c` + `qrcodegen/`), connects Wi-Fi (STA, 3 retries), starts the HTTP server, then runs the main loop: lwIP poll, protocol commands, USB mass-storage attach/detach on VBUS, the download state machine (`download_poll`), and the background job pollers (`copy_poll`, `unzip_job_poll`, `stx_job_poll`). `APP_BOOSTER_START` (ESC on the ST, or `booster.cgi`) resets the Atari and jumps to Booster.
 - Command path: the DMA IRQ handler (`mngr_dma_irq_handler_lookup`) detects ROM3 accesses and `tprotocol_parse` pushes parsed commands into a small ring buffer; `mngr_loop()` consumes them on the main loop. **Keep IRQ-context work minimal** (`__not_in_flash_func`, no printing, no heavy work) — handle commands in the loop.
-- `mngr_httpd.c` (~3400 lines) — all web endpoints on top of lwIP httpd CGI/SSI: file ops (`ls`, `ren`, `del`, `mkdir`, `attr`, `folder`), chunked uploads (`upload_start/chunk/end/cancel`), downloads to browser (`download.cgi`) and FloppyDB/URL-to-SD downloads (`download_start/status/cancel`), copy/move jobs (`copy_*`, `move_start`), floppy tools (`floppy_convert`, `mkst`), in-image browsing (`img_ls/ren/del/copy_start/import_start`), and `booster.cgi`.
-- Feature modules: `stfs.c` (FAT12/16 filesystem access *inside* `.ST` images), `floppy.c` (MSA↔ST conversion, blank image creation), `copy.c` (background copy/move job engine), `download.c` (download state machine over `httpc/`), `usb_mass.c` + `usb_descriptors.c` (TinyUSB MSC exposing the SD card), `sdcard.c`/`hw_config.c` (FatFs over SPI), `network.c` (CYW43, lwIP **poll mode**), `display*.c` + `u8g2/` (framebuffer rendering).
+- `mngr_httpd.c` (~4000 lines) — all web endpoints on top of lwIP httpd CGI/SSI: file ops (`ls`, `ren`, `del`, `mkdir`, `attr`, `folder`), chunked uploads (`upload_start/chunk/end/cancel`), downloads to browser (`download.cgi`) and URL-to-SD downloads (`download_start/chunk/end/status/cancel`), Floppy DB disks (`store_get`: size and CRC-32 checked), copy/move jobs (`copy_*`, `move_start`), floppy tools (`floppy_convert`, `mkst`), in-image browsing (`img_ls/ren/del/copy_start/import_start`), ZIP extraction (`unzip_start/status/cancel`), STX conversion (`stx_preflight`, `stx_convert_start/status/cancel`), and `booster.cgi`. Long-running work is always a *job*: the CGI starts it and returns immediately, the browser polls a `*_status.cgi`, and the work advances in a `*_poll()` called from `mngr_loop()` — never block inside a CGI handler.
+- Uploads and downloads are written to a temporary file (`NAME.uploading`, `NAME.downloading`) and take the final name only when complete (`download_moveIntoPlace`), so a failure never costs the user the old file.
+- Feature modules: `stfs.c` (FAT12/16 filesystem access *inside* `.ST` images), `floppy.c` (MSA↔ST conversion, blank image creation), `copy.c` (background copy/move job engine), `download.c` (download state machine over `httpc/`, HTTP+HTTPS, redirect following, `Content-Disposition` naming), `unzip.c` + `miniz/` (ZIP extraction to the SD card), `stx.c` (STX/Pasti → `.st` conversion, experimental and lossy), `usb_mass.c` + `usb_descriptors.c` (TinyUSB MSC exposing the SD card), `sdcard.c`/`hw_config.c` (FatFs over SPI), `network.c` (CYW43, lwIP **poll mode**), `display*.c` + `u8g2/` (framebuffer rendering).
 - Infrastructure: `gconfig.c`/`aconfig.c` (global vs per-app config in dedicated flash sectors, on top of `settings/`), `select.c` (SELECT button → reset / factory erase), `reset.c`, `blink.c`, `tprotocol.h`.
 
 ### Web UI (`rp/src/fs/`)
-Plain HTML/SHTML/CSS (`index.html`, `fmanager_home.shtml`, `browser_home.shtml`, `json.shtml`, `error.shtml`, `styles.css`). At build time `external/generate_fsdata.pl` + a **modified** `makefsdata` (adds text/css headers) minify and embed them into `fsdata_srv.c`. CMake tracks `fs/*`, so editing an asset regenerates the file automatically; edit the assets, never the generated C.
+Plain HTML/SHTML/CSS (`index.html`, `fmanager_home.shtml`, `browser_home.shtml`, `store.js`, `contribute.js`, `json.shtml`, `error.shtml`, `styles.css`, `favicon.png`). At build time `external/generate_fsdata.pl` + a **modified** `makefsdata` (adds text/css headers) minify and embed them into `fsdata_srv.c`. CMake tracks `fs/*`, so editing an asset regenerates the file automatically; edit the assets, never the generated C.
+
+The browser, not the device, reads the Floppy DB's list from `http://ataristdb.sidecartridge.com/v2` (`store.js` holds the binary formats); the device only downloads the disks.
 
 ### Memory layout (`rp/src/memmap_rp.ld`)
 

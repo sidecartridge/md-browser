@@ -24,13 +24,13 @@
 #endif
 
 #if defined(_DEBUG) && (_DEBUG != 0)
-// Upload instrumentation. EPIC-13 used this to attribute the heap exhaustion to
+// Upload instrumentation, first used to attribute the heap exhaustion to
 // TIME-WAIT pcbs (MEM_STATS is unavailable under MEM_LIBC_MALLOC, so newlib's
-// mallinfo() is the source of truth). EPIC-14 STORY-01 extends it with a timing
+// mallinfo() is the source of truth). Later extended with a timing
 // split: the decisive question for keep-alive is what share of a chunk's wall
 // time is the SD write versus everything else (connection setup/teardown,
 // request parsing, response). If sd% is already dominant, removing the
-// per-chunk connection churn cannot buy much and the epic should be re-aimed.
+// per-chunk connection churn cannot buy much.
 #include <malloc.h>
 
 #include "lwip/priv/tcp_priv.h"
@@ -342,7 +342,8 @@ static bool url_decode(const char *in, char *out, size_t outLen) {
 
   DPRINTF("Decoding '%s'. Length=%lu\n", in, (unsigned long)outLen);
   size_t o = 0;
-  for (size_t i = 0; in[i] && o < outLen - 1; ++i) {
+  size_t i = 0;
+  for (; in[i] && o < outLen - 1; ++i) {
     if (in[i] == '%' && in[i + 1] && in[i + 2] &&
         isxdigit((unsigned char)in[i + 1]) &&
         isxdigit((unsigned char)in[i + 2])) {
@@ -361,7 +362,7 @@ static bool url_decode(const char *in, char *out, size_t outLen) {
   }
   out[o] = '\0';
   DPRINTF("Decoded to '%s'. Size: %lu\n", out, (unsigned long)(o + 1));
-  return true;
+  return in[i] == '\0';  // a name cut short is another file's
 }
 
 static bool json_appendf(char *buf, size_t buf_size, size_t *buf_len,
@@ -516,9 +517,13 @@ static const char *json_download_status_response(void) {
   size_t json_len = 0;
   json_buff[0] = '\0';
   if (!json_appendf(json_buff, sizeof(json_buff), &json_len,
-                    "{\"status\":\"%s\",\"active\":%s,\"folder\":",
+                    "{\"status\":\"%s\",\"active\":%s,\"id\":%lu,\"done\":%lu,"
+                    "\"received\":%lu,\"folder\":",
                     download_status_to_string(status),
-                    download_job_active() ? "true" : "false") ||
+                    download_job_active() ? "true" : "false",
+                    (unsigned long)download_getRequestId(),
+                    (unsigned long)download_getDoneId(),
+                    (unsigned long)download_getReceived()) ||
       !json_append_escaped_string(json_buff, sizeof(json_buff), &json_len,
                                   download_getDstFolder()) ||
       !json_appendf(json_buff, sizeof(json_buff), &json_len, ",\"url\":") ||
@@ -788,7 +793,7 @@ static const char *ssi_tags[] = {
     "SFCNFGRB",  // 15 - Safe Config Reboot
     "SDBDRTKB",  // 16 - SD Card Baud Rate
     "APPSURL",   // 17 - Apps Catalog URL
-    "PLHLDR9",   // 18 - Placeholder 9
+    "STORE",     // The public storage's address
     "PLHLDR10",  // 19 - Placeholder 10
     "PLHLDR11",  // 20 - Placeholder 11
     "PLHLDR12",  // 21 - Placeholder 12
@@ -835,6 +840,14 @@ static const char *cgi_test(int iIndex, int iNumParams, char *pcParam[],
                             char *pcValue[]) {
   DPRINTF("TEST CGI handler called with index %d\n", iIndex);
   return "/test.shtml";
+}
+
+// A folder that can't be read is not an empty one
+static void json_list_error(FRESULT fr) {
+  snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}",
+           fr == FR_NO_PATH || fr == FR_NO_FILE
+               ? "The folder does not exist"
+               : "The card cannot be read");
 }
 
 /**
@@ -901,8 +914,7 @@ static const char *cgi_folder(int iIndex, int iNumParams, char *pcParam[],
   fr = f_opendir(dir, folder_abs);
   if (fr != FR_OK) {
     DPRINTF("Failed to open directory %s, error %d\n", folder_abs, fr);
-    /* Return empty JSON array */
-    strcpy(json_buff, "[]");
+    json_list_error(fr);
     goto cleanup;
   }
   dir_open = true;
@@ -927,6 +939,10 @@ static const char *cgi_folder(int iIndex, int iNumParams, char *pcParam[],
   if (dir_open) {
     f_closedir(dir);
     dir_open = false;
+  }
+  if (fr != FR_OK) {
+    json_list_error(fr);
+    goto cleanup;
   }
   /* Close JSON array; remove trailing comma if present */
   if (apps_installed_found && json_len > 1 && json_buff[json_len - 1] == ',') {
@@ -984,7 +1000,7 @@ static const char *cgi_mkdir(int iIndex, int iNumParams, char *pcParam[],
       !url_decode(src, ds, MNGR_HTTPD_MAX_NAME_LEN) ||
       !normalize_and_validate_path(df, folder_abs, MNGR_HTTPD_MAX_FOLDER_LEN) ||
       !join_root_folder_name(folder_abs, ds, path, MNGR_HTTPD_MAX_PATH_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   r = f_mkdir(path);
@@ -1507,7 +1523,7 @@ static const char *cgi_copy_reset(int iIndex, int iNumParams, char *pcParam[],
   return json_copy_status_response();
 }
 
-// ---- .zip extraction (EPIC-07) --------------------------------------------
+// ---- .zip extraction --------------------------------------------
 
 static const char *json_unzip_status_response(void) {
   unzip_job_info_t info;
@@ -1632,7 +1648,7 @@ static const char *cgi_unzip_cancel(int iIndex, int iNumParams, char *pcParam[],
   return json_unzip_status_response();
 }
 
-// ---- .STX -> .ST conversion (EPIC-08) -------------------------------------
+// ---- .STX -> .ST conversion -------------------------------------
 
 static const char *json_stx_status_response(void) {
   stx_job_info_t info;
@@ -1865,7 +1881,7 @@ static const char *cgi_mkst(int iIndex, int iNumParams, char *pcParam[],
     goto cleanup;
   }
   if (!url_decode(name, decoded_name, MNGR_HTTPD_MAX_NAME_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid file name encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   if (ext && *ext != '\0' && !url_decode(ext, decoded_ext, 16)) {
@@ -2075,7 +2091,7 @@ const char *cgi_download(int iIndex, int iNumParams, char *pcParam[],
 
   decoded_folder = httpd_alloc_str(MNGR_HTTPD_MAX_FOLDER_LEN);
   folder_abs = httpd_alloc_str(MNGR_HTTPD_MAX_FOLDER_LEN);
-  decoded_url = httpd_alloc_str(DOWNLOAD_BUFFLINE_SIZE);
+  decoded_url = httpd_alloc_str(DOWNLOAD_URL_SIZE);
   if (!decoded_folder || !folder_abs || !decoded_url) {
     strcpy(json_buff, "{\"error\":\"out of memory\"}");
     free(decoded_url);
@@ -2097,7 +2113,7 @@ const char *cgi_download(int iIndex, int iNumParams, char *pcParam[],
       }
       has_folder = true;
     } else if (strcmp(pcParam[i], "url") == 0) {
-      if (!url_decode(pcValue[i], decoded_url, DOWNLOAD_BUFFLINE_SIZE)) {
+      if (!url_decode(pcValue[i], decoded_url, DOWNLOAD_URL_SIZE)) {
         DPRINTF("Invalid URL parameter: %s\n", pcValue[i]);
         strcpy(json_buff, "{\"error\":\"invalid url\"}");
         free(decoded_url);
@@ -2119,11 +2135,130 @@ const char *cgi_download(int iIndex, int iNumParams, char *pcParam[],
   DPRINTF("Download request: folder=%s, url=%s\n", folder_abs, decoded_url);
   download_setDstFolder(folder_abs);
   download_setUrl(decoded_url);
+  download_setExpected(NULL);
   download_setStatus(DOWNLOAD_STATUS_REQUESTED);
   free(decoded_url);
   free(folder_abs);
   free(decoded_folder);
 
+  return json_download_status_response();
+}
+
+// A path inside the public storage: "/console/DISK/8A/8A01F3C2.D01"
+static bool store_path_is_valid(const char *path) {
+  if (path[0] != '/' || strstr(path, "..") != NULL) return false;
+  for (const char *c = path; *c != '\0'; c++) {
+    if (!isalnum((unsigned char)*c) && strchr("/._-", *c) == NULL) return false;
+  }
+  return true;
+}
+
+// A name the card can hold as it is: the page chooses it, nothing is replaced
+static bool card_name_is_valid(const char *name) {
+  size_t len = strlen(name);
+  if (len == 0 || name[0] == ' ' || name[0] == '.' || name[len - 1] == ' ' ||
+      name[len - 1] == '.' || strstr(name, "..") != NULL) {
+    return false;
+  }
+  for (const char *c = name; *c != '\0'; c++) {
+    if (*c < ' ' || *c > '~' || strchr("\\/:*?\"<>|", *c) != NULL) return false;
+  }
+  return true;
+}
+
+/**
+ * @brief Download a file of the public storage (the HOST setting) to the card.
+ *
+ * Parameters: folder; path, inside the storage; name, on the card; size and
+ * crc (CRC-32, 8 hex digits), as the storage lists them; replace=1 to replace
+ * a file that has the name, which is otherwise refused with "exists":true.
+ * Answers like download_status.cgi. The file is on the card when "done" is
+ * this answer's "id"; once "id" is another, a later download took its place.
+ */
+static const char *cgi_store_get(int iIndex, int iNumParams, char *pcParam[],
+                                 char *pcValue[]) {
+  LWIP_UNUSED_ARG(iIndex);
+  if (reject_if_copy_active()) return "/json.shtml";
+  if (download_job_active()) {
+    strcpy(json_buff, "{\"error\":\"download already in progress\"}");
+    return "/json.shtml";
+  }
+
+  // One request at a time reaches this, on the main loop
+  static char value[DOWNLOAD_BUFFLINE_SIZE];
+  static char folder[DOWNLOAD_BUFFLINE_SIZE];
+  static char url[DOWNLOAD_BUFFLINE_SIZE];
+  static download_expected_t wanted;
+  memset(&wanted, 0, sizeof(wanted));
+  folder[0] = url[0] = '\0';
+  bool has_crc = false;
+  const char *error = NULL;
+
+  for (int i = 0; i < iNumParams && error == NULL; i++) {
+    if (!url_decode(pcValue[i], value, sizeof(value))) {
+      error = "parameter too long";
+    } else if (!strcmp(pcParam[i], "folder")) {
+      if (!normalize_and_validate_path(value, folder, sizeof(folder))) {
+        error = "invalid folder";
+      }
+    } else if (!strcmp(pcParam[i], "path")) {
+      SettingsConfigEntry *host =
+          settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_HOST);
+      int len = snprintf(url, sizeof(url), "%s%s",
+                         host != NULL ? host->value : ACONFIG_HOST_DEFAULT,
+                         value);
+      if (!store_path_is_valid(value) || len >= (int)sizeof(url)) {
+        error = "invalid path";
+      }
+    } else if (!strcmp(pcParam[i], "name")) {
+      if (!card_name_is_valid(value) || strlen(value) >= sizeof(wanted.name)) {
+        error = "invalid file name";
+      } else {
+        strcpy(wanted.name, value);
+      }
+    } else if (!strcmp(pcParam[i], "size")) {
+      if (strspn(value, "0123456789") == strlen(value)) {
+        wanted.size = (uint32_t)strtoul(value, NULL, 10);
+      }
+    } else if (!strcmp(pcParam[i], "crc")) {
+      char *end = NULL;
+      wanted.crc = (uint32_t)strtoul(value, &end, 16);
+      has_crc = strlen(value) == 8 && *end == '\0';
+    } else if (!strcmp(pcParam[i], "replace")) {
+      wanted.replace = !strcmp(value, "1");
+    }
+  }
+  if (error == NULL && (folder[0] == '\0' || url[0] == '\0' ||
+                        wanted.name[0] == '\0' || wanted.size == 0 ||
+                        !has_crc)) {
+    error = "bad request";
+  }
+  if (error == NULL) {
+    FILINFO there;
+    int len = snprintf(value, sizeof(value), "%s/%s", folder, wanted.name);
+    if (len >= (int)sizeof(value)) {
+      error = "The folder and the file name are too long";
+    } else if (f_stat(value, &there) != FR_OK) {
+      // The name is free
+    } else if (there.fattrib & AM_DIR) {
+      error = "A folder already has that name";
+    } else if (!wanted.replace) {
+      strcpy(json_buff,
+             "{\"error\":\"A file with that name already exists\","
+             "\"exists\":true}");
+      return "/json.shtml";
+    }
+  }
+  if (error != NULL) {
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}", error);
+    return "/json.shtml";
+  }
+
+  DPRINTF("Storage request: %s to %s/%s\n", url, folder, wanted.name);
+  download_setDstFolder(folder);
+  download_setUrl(url);
+  download_setExpected(&wanted);
+  download_setStatus(DOWNLOAD_STATUS_REQUESTED);
   return json_download_status_response();
 }
 
@@ -2212,8 +2347,7 @@ static const char *cgi_ls(int iIndex, int iNumParams, char *pcParam[],
   fr = f_opendir(dir, folder_abs);
   if (fr != FR_OK) {
     DPRINTF("Failed to open directory %s, error %d\n", folder_abs, fr);
-    /* Return empty JSON array */
-    strcpy(json_buff, "[]");
+    json_list_error(fr);
     goto cleanup;
   }
   dir_open = true;
@@ -2244,6 +2378,10 @@ static const char *cgi_ls(int iIndex, int iNumParams, char *pcParam[],
   if (dir_open) {
     f_closedir(dir);
     dir_open = false;
+  }
+  if (fr != FR_OK) {
+    json_list_error(fr);
+    goto cleanup;
   }
   /* Close JSON array, handle truncation sentinel */
   if (truncated) {
@@ -2466,11 +2604,16 @@ cleanup:
 
 // Upload context for resumable uploads
 #define MAX_UPLOAD_CONTEXTS 4
+#define UPLOAD_ENDED "The upload was ended or started again"
 typedef struct {
   char token[MNGR_HTTPD_MAX_TOKEN_LEN];
   FIL file;
+  char *path;       // final path, allocated; the temporary name follows it
+  char *temp_path;  // in the same allocation
+  uint32_t last_used_ms;
   bool in_use;
   bool file_open;
+  const char *error;  // why the file can't be complete, or NULL
 } upload_ctx_t;
 static upload_ctx_t upload_contexts[MAX_UPLOAD_CONTEXTS] = {0};
 // Per-connection state for POST-based chunk upload
@@ -2499,6 +2642,8 @@ static upload_ctx_t *alloc_upload_ctx(const char *token) {
     if (!upload_contexts[i].in_use) {
       upload_contexts[i].in_use = true;
       upload_contexts[i].file_open = false;
+      upload_contexts[i].error = NULL;
+      upload_contexts[i].last_used_ms = to_ms_since_boot(get_absolute_time());
       strncpy(upload_contexts[i].token, token,
               sizeof(upload_contexts[i].token) - 1);
       upload_contexts[i].token[sizeof(upload_contexts[i].token) - 1] = '\0';
@@ -2526,8 +2671,19 @@ static void free_post_chunk_state(post_chunk_state_t *st) {
   st->had_error = false;
 }
 
+// Forget the chunk an upload was receiving: what still arrives is dropped.
+static void free_chunk_of_upload(const upload_ctx_t *ctx) {
+  for (int i = 0; i < MAX_UPLOAD_CONTEXTS; i++) {
+    if (post_chunk_states[i].in_use && post_chunk_states[i].ctx == ctx) {
+      free_post_chunk_state(&post_chunk_states[i]);
+    }
+  }
+}
+
 static post_chunk_state_t *alloc_post_chunk_state(void *connection,
                                                   upload_ctx_t *ctx) {
+  // One chunk at a time: a connection that was reset never says that it ended
+  free_chunk_of_upload(ctx);
   post_chunk_state_t *existing = find_post_chunk_state(connection);
   if (existing) {
     existing->ctx = ctx;
@@ -2593,15 +2749,49 @@ static void free_download_ctx(download_ctx_t *ctx) {
   ctx->token[0] = '\0';
 }
 
-// Free context and close file
-static void free_upload_ctx(upload_ctx_t *ctx) {
-  if (!ctx) return;
+static const char *upload_write_error(FRESULT res) {
+  // A full card is a write that ends early, not an error of FatFs
+  return res == FR_OK ? "The microSD card is full"
+                      : "Cannot write to the microSD card";
+}
+
+// End an upload and free its context. A complete one gets its final name; of
+// any other nothing stays on the card. Returns what went wrong, or NULL.
+static const char *end_upload(upload_ctx_t *ctx, bool complete) {
+  const char *error = NULL;
+  // A chunk may still be arriving: it must not reach the next upload's file
+  free_chunk_of_upload(ctx);
   if (ctx->file_open) {
-    f_close(&ctx->file);
+    FRESULT res = f_close(&ctx->file);
+    if (complete) {
+      error = ctx->error ? ctx->error
+              : res != FR_OK ? upload_write_error(res) : NULL;
+    }
+    if (!complete || error ||
+        !download_moveIntoPlace(ctx->temp_path, ctx->path, true, &error)) {
+      f_unlink(ctx->temp_path);
+    }
   }
+  free(ctx->path);
+  ctx->path = NULL;
+  ctx->temp_path = NULL;
   ctx->file_open = false;
   ctx->in_use = false;
   ctx->token[0] = '\0';
+  return error;
+}
+
+// End the uploads that were forgotten (a closed page, a lost network) and any
+// other of the same file: the user has started it again.
+static void end_stale_uploads(const char *path) {
+  uint32_t now = to_ms_since_boot(get_absolute_time());
+  for (int i = 0; i < MAX_UPLOAD_CONTEXTS; i++) {
+    upload_ctx_t *ctx = &upload_contexts[i];
+    if (ctx->in_use && (now - ctx->last_used_ms >= UPLOAD_IDLE_MS ||
+                        strcasecmp(ctx->path, path) == 0)) {
+      end_upload(ctx, false);
+    }
+  }
 }
 
 // CGI: start upload
@@ -2638,18 +2828,39 @@ static const char *cgi_upload_start(int iIndex, int iNumParams, char *pcParam[],
                                    MNGR_HTTPD_MAX_FOLDER_LEN) ||
       !join_root_folder_name(folder_abs, decoded_src, decoded_path,
                              MNGR_HTTPD_MAX_PATH_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid path parameters\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
+    goto cleanup;
+  }
+  FILINFO there;
+  if (f_stat(decoded_path, &there) == FR_OK &&
+      (there.fattrib & (AM_DIR | AM_RDO))) {
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}",
+             there.fattrib & AM_DIR ? "A folder already has that name"
+                                    : "The file with that name is read-only");
+    goto cleanup;
+  }
+  end_stale_uploads(decoded_path);
+  size_t path_size = strlen(decoded_path) + 1;
+  char *paths = malloc(2 * path_size + sizeof(UPLOAD_TEMP_SUFFIX) - 1);
+  if (!paths) {
+    strcpy(json_buff, "{\"error\":\"out of memory\"}");
     goto cleanup;
   }
   upload_ctx_t *ctx = alloc_upload_ctx(token);
   if (!ctx) {
+    free(paths);
     strcpy(json_buff, "{\"error\":\"no context available\"}");
     goto cleanup;
   }
+  ctx->path = paths;
+  ctx->temp_path = paths + path_size;
+  strcpy(ctx->path, decoded_path);
+  strcpy(ctx->temp_path, decoded_path);
+  strcat(ctx->temp_path, UPLOAD_TEMP_SUFFIX);
   // Open file for writing
-  FRESULT res = f_open(&ctx->file, decoded_path, FA_WRITE | FA_CREATE_ALWAYS);
+  FRESULT res = f_open(&ctx->file, ctx->temp_path, FA_WRITE | FA_CREATE_ALWAYS);
   if (res != FR_OK) {
-    free_upload_ctx(ctx);
+    end_upload(ctx, false);
     strcpy(json_buff, "{\"error\":\"cannot open file\"}");
     goto cleanup;
   }
@@ -2686,6 +2897,7 @@ static const char *cgi_upload_chunk(int iIndex, int iNumParams, char *pcParam[],
     strcpy(json_buff, "{\"error\":\"invalid chunk index\"}");
     return "/json.shtml";
   }
+  ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
   // URL-decode the base64 payload parameter
   size_t plen = strlen(payload) + 1;
   char *decodedPayload = malloc(plen);
@@ -2731,7 +2943,8 @@ static const char *cgi_upload_chunk(int iIndex, int iNumParams, char *pcParam[],
     FRESULT res = f_write(&ctx->file, buffer, decodedLen, &written);
     free(buffer);
     if (res != FR_OK || written != decodedLen) {
-      strcpy(json_buff, "{\"error\":\"write failed\"}");
+      ctx->error = upload_write_error(res);
+      snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}", ctx->error);
       return "/json.shtml";
     }
   } else {
@@ -2744,16 +2957,26 @@ static const char *cgi_upload_chunk(int iIndex, int iNumParams, char *pcParam[],
 // CGI: end upload
 static const char *cgi_upload_end(int iIndex, int iNumParams, char *pcParam[],
                                   char *pcValue[]) {
-  const char *token = NULL;
-  for (int i = 0; i < iNumParams; i++)
+  const char *token = NULL, *size = NULL;
+  for (int i = 0; i < iNumParams; i++) {
     if (strcmp(pcParam[i], "token") == 0) token = pcValue[i];
+    if (strcmp(pcParam[i], "size") == 0) size = pcValue[i];
+  }
   upload_ctx_t *ctx = token ? find_upload_ctx(token) : NULL;
   if (!ctx) {
     strcpy(json_buff, "{\"error\":\"invalid token\"}");
     return "/json.shtml";
   }
-  free_upload_ctx(ctx);
-  strcpy(json_buff, "{\"status\":\"completed\"}");
+  if (!ctx->error && size &&
+      strtoull(size, NULL, 10) != f_size(&ctx->file)) {
+    ctx->error = "Not all of the file arrived";
+  }
+  const char *error = end_upload(ctx, true);
+  if (error) {
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}", error);
+  } else {
+    strcpy(json_buff, "{\"status\":\"completed\"}");
+  }
   return "/json.shtml";
 }
 
@@ -2768,7 +2991,7 @@ static const char *cgi_upload_cancel(int iIndex, int iNumParams,
     strcpy(json_buff, "{\"error\":\"invalid token\"}");
     return "/json.shtml";
   }
-  free_upload_ctx(ctx);
+  end_upload(ctx, false);
   strcpy(json_buff, "{\"status\":\"cancelled\"}");
   return "/json.shtml";
 }
@@ -2954,7 +3177,7 @@ static const char *cgi_ren(int iIndex, int iNumParams, char *pcParam[],
       !normalize_and_validate_path(df, folder_abs, MNGR_HTTPD_MAX_FOLDER_LEN)) {
     DPRINTF("cgi_ren decode/validate failed: df='%s' ds='%s' dd='%s'\n", df, ds,
             dd);
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   DPRINTF("cgi_ren decoded: folder_abs='%s' src='%s' dst='%s'\n", folder_abs,
@@ -3293,7 +3516,7 @@ static const char *cgi_del(int iIndex, int iNumParams, char *pcParam[],
       !url_decode(src, ds, MNGR_HTTPD_MAX_NAME_LEN) ||
       !normalize_and_validate_path(df, folder_abs,
                                    MNGR_HTTPD_MAX_FOLDER_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   if (!join_root_folder_name(folder_abs, ds, path, MNGR_HTTPD_MAX_PATH_LEN)) {
@@ -3458,7 +3681,7 @@ static const char *cgi_attr(int iIndex, int iNumParams, char *pcParam[],
       !normalize_and_validate_path(df, folder_abs,
                                    MNGR_HTTPD_MAX_FOLDER_LEN) ||
       !join_root_folder_name(folder_abs, ds, path, MNGR_HTTPD_MAX_PATH_LEN)) {
-    strcpy(json_buff, "{\"error\":\"invalid encoding\"}");
+    strcpy(json_buff, "{\"error\":\"The name is too long, or not valid\"}");
     goto cleanup;
   }
   int hide = atoi(hidden_s);
@@ -3494,6 +3717,7 @@ static const tCGI cgi_handlers[] = {
     {"/folder.cgi", cgi_folder},
     {"/download.cgi", cgi_download},
     {"/download_status.cgi", cgi_download_status},
+    {"/store_get.cgi", cgi_store_get},
     {"/ls.cgi", cgi_ls},
     {"/img_ls.cgi", cgi_img_ls},
     {"/upload_start.cgi", cgi_upload_start},
@@ -3582,8 +3806,6 @@ err_t httpd_post_begin(void *connection, const char *uri,
   LWIP_UNUSED_ARG(http_request);
   LWIP_UNUSED_ARG(http_request_len);
   LWIP_UNUSED_ARG(content_len);
-  LWIP_UNUSED_ARG(response_uri);
-  LWIP_UNUSED_ARG(response_uri_len);
 #if HTTPD_TRACE_PER_REQUEST
   DPRINTF("POST request for URI: %s\n", uri);
 #endif
@@ -3609,20 +3831,21 @@ err_t httpd_post_begin(void *connection, const char *uri,
       if (c) chunk = atoi(c + (sizeof("chunk=") - 1));
       if (ctx) {
         upload_stats_begin();
+        ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
         // seek to correct offset
         FRESULT fr = f_lseek(&ctx->file, (DWORD)(chunk * UPLOAD_CHUNK_SIZE));
-        if (fr != FR_OK) {
+        post_chunk_state_t *st = alloc_post_chunk_state(connection, ctx);
+        if (st && fr != FR_OK) {
           DPRINTF("POST begin: f_lseek failed: %d\n", fr);
-          return ERR_VAL;
+          st->had_error = true;
+          ctx->error = upload_write_error(fr);
         }
-        if (!alloc_post_chunk_state(connection, ctx)) {
-          DPRINTF("POST begin: no state available\n");
-          return ERR_VAL;
-        }
-        // allow immediate receive
-        *post_auto_wnd = 1;
-        return ERR_OK;
       }
+      // A chunk that is refused is received to its end too, and the error is the
+      // answer. An answer before that is lost: lwIP then resets the connection
+      // when more of the chunk arrives, and the browser drops what it had.
+      *post_auto_wnd = 1;
+      return ERR_OK;
     }
   }
   return ERR_VAL;
@@ -3632,7 +3855,8 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
   if (!p) return ERR_VAL;
   // Write binary chunk data directly to file
   post_chunk_state_t *st = find_post_chunk_state(connection);
-  if (st && st->ctx) {
+  if (st && st->ctx && !st->had_error) {
+    st->ctx->last_used_ms = to_ms_since_boot(get_absolute_time());
     UINT written;
     // p->payload may be chained; write each segment
     struct pbuf *q;
@@ -3640,19 +3864,15 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p) {
       FRESULT fr = upload_write(&st->ctx->file, q->payload, q->len, &written);
       if (fr != FR_OK || written != q->len) {
         st->had_error = true;
+        st->ctx->error = upload_write_error(fr);
         DPRINTF("POST receive: write failed fr=%d written=%u len=%u\n", fr,
                 (unsigned)written, (unsigned)q->len);
-        pbuf_free(p);
-        return ERR_VAL;
+        break;
       }
     }
-    pbuf_free(p);
-    return ERR_OK;
   }
-  // If the connection is not valid, return an error
-  DPRINTF("POST data received for invalid connection\n");
   pbuf_free(p);
-  return ERR_VAL;
+  return ERR_OK;
 }
 
 void httpd_post_finished(void *connection, char *response_uri,
@@ -3662,8 +3882,11 @@ void httpd_post_finished(void *connection, char *response_uri,
 #endif
   // respond with JSON status
   post_chunk_state_t *st = find_post_chunk_state(connection);
-  if (st && st->had_error) {
-    strcpy(json_buff, "{\"error\":\"write failed\"}");
+  if (!st) {
+    strcpy(json_buff, "{\"error\":\"" UPLOAD_ENDED "\"}");
+  } else if (st->had_error) {
+    snprintf(json_buff, sizeof(json_buff), "{\"error\":\"%s\"}",
+             st->ctx->error);
   } else {
     strcpy(json_buff, "{\"status\":\"chunk_ok\"}");
   }
@@ -3779,6 +4002,20 @@ static u16_t ssi_handler(int iIndex, char *pcInsert, int iInsertLen
       printed = snprintf(pcInsert, iInsertLen, "%s (%s-%s)", BROWSER_TITLE,
                          RELEASE_VERSION, RELEASE_DATE);
 #endif
+      break;
+    }
+    case 17: /* STORE */
+    {
+      // It goes inside a script: only what an address needs
+      SettingsConfigEntry *host =
+          settings_find_entry(aconfig_getContext(), ACONFIG_PARAM_HOST);
+      const char *base = host != NULL ? host->value : "";
+      if (strncmp(base, "http", 4) != 0 ||
+          strspn(base, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                       "0123456789:/._-") != strlen(base)) {
+        base = ACONFIG_HOST_DEFAULT;
+      }
+      printed = snprintf(pcInsert, iInsertLen, "%s", base);
       break;
     }
     default: {

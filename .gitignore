@@ -59,3 +59,13 @@ build/
 dist/
 docs/
 rp/.cache/
+.DS_Store
+__pycache__/
+tools/dev/builds/
+tools/dev/logs/
+
+# EmuMD: the emulated microSD card and the TOS images linked from elsewhere
+emu/sd/
+emu/tos/
+# Real files from the public storage, for the bench: never committed
+emu/content/

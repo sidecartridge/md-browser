@@ -10,7 +10,7 @@
 
 </div>
 
-This microfirmware app for the **SidecarTridge Multi-device** lets you browse and download floppy images from the public database, manage files on your microSD card, and work directly with Atari ST disk images from a simple web interface.
+This microfirmware app for the **SidecarTridge Multi-device** lets you find games and download their floppy disks, manage files on your microSD card, and work directly with Atari ST disk images from a simple web interface.
 
 > 🛒 **Get the hardware:** [SidecarTridge Multi-device](https://sidecartridge.com/products/sidecartridge-multidevice-atari-st/)
 
@@ -35,35 +35,30 @@ When you start your Atari, the app displays a screen with a **QR code**. Scan th
 * To **bypass** the QR code screen and boot directly into GEMDOS, press any key.
 * To **return to the Booster App** and select another app, press the **ESC** key.
 
-### 💾 Floppy Images Database
+### 💾 Floppy DB
 
-Click **Floppy DB** in the web interface to open the public floppy image database.
+Click **Floppy DB** in the web interface to find games and download their disks to the microSD card. Your browser reads the list from the internet, so the computer or phone needs a connection too.
 
-This page is split into two parts:
+![Floppy DB, the newest homebrew](/BROWSER-FLOPPYDB-MAIN.png)
 
-* **What’s New** for the latest uploads
-* **Main Catalog** for older classics and crew collections
+* **New:** the latest homebrew.
+* **0–9, A to Z:** all the games by title.
+* **Search box:** a title, a publisher or a disk, such as `Automation 453`.
+* **Crews:** Automation, D-Bug, Medway Boys and the others, or homebrew, with how many games each has. Choose one to see only its games, by collection number. It also works together with a letter or a search, and **All** leaves the crew.
 
-![Floppy Images Database Search Page](/BROWSER-FLOPPYDB-MAIN.png)
+Click a game to see its screens, its crew and collection number, its description when it has one, whether it works on an ST and an STE, how to start it from the disk's menu, its disks, and the other games on them.
 
-Use the tools at the top of the page to find what you want:
-
-* **Search box:** Type part of a title to narrow the list
-* **Label chips:** Filter by team name, software type, or collection label
-* **What’s New:** Best for recent uploads
-* **Main Catalog:** Best for older favorites
-
-You can use the green **download** icon next to an entry to choose where it should be saved on your microSD card.
-
-![Floppy Images Database Search Results](/BROWSER-FLOPPYDB-RESULT.png)
+![A game and its disks](/BROWSER-FLOPPYDB-RESULT.png)
 
 To download:
 
-1. Click the **download icon** next to the file you want.
-2. Choose a destination folder from the dialog.
-3. Click **Download Here** to start the download.
+1. Open the game.
+2. Click **Change** if you want the disks in another folder of the card.
+3. Click **Download**. All its disks are saved, one after another. You can look at other games meanwhile, but keep the page open.
 
-When complete, your file is saved to the chosen folder. Use the [Drives Emulator](https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/drives_emulator/) or a solution like Gotek to access your files on your Atari.
+The disks are saved as `.st.rw`, so games can save on them. If a file with the same name is already on the card, it is kept, because it may hold your saved games: click **Replace it** to download it again.
+
+Use the [Drives Emulator](https://docs.sidecartridge.com/sidecartridge-multidevice/microfirmwares/drives_emulator/) or a solution like Gotek to use the disks on your Atari.
 
 ### 🗂️ File Manager
 
@@ -180,6 +175,8 @@ You can also copy files or folders from the image back to the microSD card.
 
 Click **Upload files** to select and upload files from your computer (multiple at once). The upload dialog displays progress bars for each file. New files appear automatically in the table once uploaded.
 
+A file with the same name on the card is replaced only when the new one is complete, so the card needs room for both. If the upload fails or you cancel it, the old file stays as it was.
+
 ![File Upload Dialog](/BROWSER-FILEMANAGER-UPLOADFILES.png)
 ![File Upload Done](/BROWSER-FILEMANAGER-UPLOADEDFILES.png)
 
@@ -187,7 +184,7 @@ Click **Upload files** to select and upload files from your computer (multiple a
 
 You can also use your SidecarTridge Multi-device as a USB mass storage device. Simply connect it to your computer via USB, and the microSD card will mount as a regular USB drive. The QR code screen will show a message indicating USB Mass Storage Mode is active.
 
-> **Note:** You can use the web interface and USB mode simultaneously, but changes made in one mode may not show up immediately in the other. Refresh your browser or file explorer to see updates.
+> **Note:** Don't change files from the web interface while the card is mounted on your computer: files can be lost. Eject the drive on the computer first. The web interface then shows what the computer changed; refresh the page to see it.
 
 ### ⏏️ Exiting to GEMDOS or Booster
 

@@ -89,13 +89,22 @@
 // timeouts on hardware -- throughput is not the binding constraint here.
 // Note the tempting fix (polling cyw43 between writes) is unsafe:
 // httpd_post_receive_data is itself called from the poll, so it would recurse
-// into lwIP. The structural fix is LWIP_HTTPD_POST_MANUAL_WND (EPIC-14).
+// into lwIP. The structural fix is LWIP_HTTPD_POST_MANUAL_WND.
 //
 // NOTE: this size assumes UPLOAD_CHUNK_METHOD "POST" (binary body). The legacy
 // base64 GET path inflates by 4/3 into a query parameter and cannot carry more
 // than a few KB, so it must not be re-enabled at this size.
 #ifndef UPLOAD_CHUNK_SIZE
 #define UPLOAD_CHUNK_SIZE 8192
+#endif
+
+// An upload arrives under this longer name and gets its own when complete
+#define UPLOAD_TEMP_SUFFIX ".uploading"
+
+// An upload with no chunk for this long was forgotten: the next one to start
+// takes its place
+#ifndef UPLOAD_IDLE_MS
+#define UPLOAD_IDLE_MS 60000
 #endif
 
 // Default upload chunk method: "GET" (base64) or "POST" (binary)

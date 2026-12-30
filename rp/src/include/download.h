@@ -22,7 +22,10 @@
 #include "network.h"
 
 #define DOWNLOAD_BUFFLINE_SIZE 256
-#define DOWNLOAD_FILENAME_SIZE 64
+// GitHub redirects a release file to a signed address of about 950 characters
+#define DOWNLOAD_URL_SIZE 2048
+// As the web calls (MNGR_HTTPD_MAX_NAME_LEN): a space in an address takes three
+#define DOWNLOAD_FILENAME_SIZE 128
 #define DOWNLOAD_HOSTNAME_SIZE 128
 #define DOWNLOAD_PROTOCOL_SIZE 16
 #define DOWNLOAD_POLLING_INTERVAL_MS 100
@@ -64,14 +67,21 @@ typedef enum {
 typedef struct {
   char protocol[DOWNLOAD_PROTOCOL_SIZE];
   char host[DOWNLOAD_HOSTNAME_SIZE];
-  char uri[DOWNLOAD_BUFFLINE_SIZE];
+  const char *uri;  // inside the current address
   uint16_t port;  // Explicit port from the URL, or 0 for the default
 } download_url_components_t;
 
 typedef struct {
-  char url[DOWNLOAD_BUFFLINE_SIZE];
   char filename[DOWNLOAD_FILENAME_SIZE];
 } download_file_t;
+
+// What a file of the public storage must turn out to be
+typedef struct {
+  char name[DOWNLOAD_FILENAME_SIZE];  // on the card
+  uint32_t size;
+  uint32_t crc;  // CRC-32, as zlib's
+  bool replace;  // a file that already has the name
+} download_expected_t;
 
 /**
  * @brief Initiates the download by parsing the current URL, opening a temporary
@@ -104,6 +114,20 @@ download_poll_t download_poll(void);
  * encountered.
  */
 download_err_t download_finish(void);
+
+/**
+ * @brief Gives a complete file its final name. A file that already has it is
+ * set aside first and deleted last, so a power cut at any point leaves the old
+ * file, the new one or both on the card, never neither.
+ *
+ * @param partial Path of the complete file, closed. Still there on failure.
+ * @param path Path it must have.
+ * @param mayReplace Whether a file with that path may be replaced.
+ * @param error Set to what went wrong, for the user, on failure.
+ * @return true when the file is in its place.
+ */
+bool download_moveIntoPlace(const char *partial, const char *path,
+                            bool mayReplace, const char **error);
 
 /**
  * @brief Retrieves the current status of the download process.
@@ -176,6 +200,23 @@ void download_setDstFolder(const char *folder);
  * @return The current folder path.
  */
 const char *download_getDstFolder(void);
+
+/**
+ * @brief Says what the next download must be, or NULL when nobody knows: then
+ * the name comes from the server or the URL, a file with that name is replaced,
+ * and only the transfer itself is checked. Call it before every request.
+ */
+void download_setExpected(const download_expected_t *expected);
+
+/**
+ * @brief The number of the last request, and of the last one whose file
+ * reached the card under its final name. They count from 1 at each boot.
+ */
+uint32_t download_getRequestId(void);
+uint32_t download_getDoneId(void);
+
+/** @brief Bytes received so far of the current or last download. */
+uint32_t download_getReceived(void);
 
 const char *download_getErrorString();
 

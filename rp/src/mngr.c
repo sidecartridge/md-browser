@@ -36,9 +36,9 @@ static volatile uint8_t protocolRingHead = 0;  // next write index (ISR)
 static volatile uint8_t protocolRingTail = 0;  // next read index (main loop)
 static volatile uint32_t protocolRingDropped = 0;
 
-static uint32_t memorySharedAddress = 0;
-static uint32_t memoryRandomTokenAddress = 0;
-static uint32_t memoryRandomTokenSeedAddress = 0;
+static uintptr_t memorySharedAddress = 0;
+static uintptr_t memoryRandomTokenAddress = 0;
+static uintptr_t memoryRandomTokenSeedAddress = 0;
 
 static void mngr_start_booster_now(void) {
   if (startBooster) return;
@@ -117,7 +117,7 @@ void __not_in_flash_func(mngr_dma_irq_handler_lookup)(void) {
 
 void mngr_preinit() {
   // Memory shared address
-  memorySharedAddress = (unsigned int)&__rom_in_ram_start__;
+  memorySharedAddress = (uintptr_t)&__rom_in_ram_start__;
   memoryRandomTokenAddress = memorySharedAddress + TERM_RANDOM_TOKEN_OFFSET;
   memoryRandomTokenSeedAddress =
       memorySharedAddress + TERM_RANDON_TOKEN_SEED_OFFSET;
@@ -245,9 +245,20 @@ void __not_in_flash_func(mngr_loop)() {
   }
 }
 
-int mngr_init() {
-  SEND_COMMAND_TO_DISPLAY(DISPLAY_COMMAND_NOP);
+// On a Pico W this pin is read through the Wi-Fi chip. Asked on every pass, it
+// kept the radio busy, and an answer that did not come read as no cable. Now a
+// failure keeps the last answer.
+static bool usbCablePresent(void) {
+  static bool present = false;
+  static absolute_time_t nextRead = {0};
+  if (time_reached(nextRead)) {
+    nextRead = make_timeout_time_ms(USB_CABLE_READ_MS);
+    (void)cyw43_gpio_get(&cyw43_state, CYW43_WL_GPIO_VBUS_PIN, &present);
+  }
+  return present;
+}
 
+int mngr_init() {
   // Initialize the network
   int err = network_initChipOnly();
   if (err != 0) {
@@ -408,6 +419,11 @@ int mngr_init() {
         copy_is_active() || unzip_job_is_active() || stx_job_is_active()) {
       wait_ms = 1;
     }
+    if (usbInitialized) {
+      // Each pass moves one chunk of the USB drive: any wait makes it slow, and
+      // macOS gives up mounting a card after 20 seconds
+      wait_ms = 0;
+    }
 #if PICO_CYW43_ARCH_POLL
     network_safePoll();
     cyw43_arch_wait_for_work_until(make_timeout_time_ms(wait_ms));
@@ -419,16 +435,10 @@ int mngr_init() {
     mngr_loop();
 
     // Disable the USB if nothing is mounted
-    if (!cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) && usbInitialized) {
+    if (!usbCablePresent() && usbInitialized) {
       // Disconnect the USB mass storage
       DPRINTF("Disconnecting the USB mass storage...\n");
-      tud_disconnect();
-
-      irq_set_enabled(USBCTRL_IRQ, false);
-      // Reset the USB controller
-      reset_block(RESETS_RESET_USBCTRL_BITS);
-      // Deassert the reset to re-enable the USB controller
-      unreset_block_wait(RESETS_RESET_USBCTRL_BITS);
+      usb_mass_stop();
 
       usbInitialized = false;
       display_mngr_usb_change_status(false);
@@ -436,11 +446,18 @@ int mngr_init() {
       DPRINTF("USB mass storage disconnected\n");
     }
 
-    if (usbInitialized) {
-      tud_task();  // tinyusb device task
+    if (usb_mass_card_changed()) {
+      // FatFs remembers sectors of the card, and would write them back over
+      // what the computer changed. A file open now ends with an error.
+      f_mount(&fs, "0:", 0);  // read again at the next use
     }
 
-    if (cyw43_arch_gpio_get(CYW43_WL_GPIO_VBUS_PIN) && (!usbInitialized)) {
+    if (usbInitialized) {
+      tud_task();  // tinyusb device task
+      usb_mass_poll();
+    }
+
+    if (usbCablePresent() && (!usbInitialized)) {
       DPRINTF("USB VBUS is high, starting USB mass storage...\n");
       usb_mass_init();
 
@@ -510,6 +527,10 @@ int mngr_init() {
       stx_job_poll();
     }
   }
+
+  // Booster finds no card if a write is left open: a computer's, or that of an
+  // upload or a download cut here
+  usb_mass_stop();
 
 #define SLEEP_LOOP_MS 1000
   select_setResetCallback(NULL);      // Disable the reset callback
