@@ -8,6 +8,8 @@
 
 #include "include/usb_mass.h"
 
+#include "hw_config.h"
+
 static DWORD sz_drv;
 static DWORD sz_sect = 0;
 static BYTE msc_sector_buf[FF_MAX_SS];
@@ -71,12 +73,12 @@ static bool usb_mass_flush(void) {
   if (chunk_state == CHUNK_WRITE_PENDING) {
     chunk_state = CHUNK_EMPTY;
     write_open = true;
-    write_open_at = time_us_32();
     if (disk_write(0, chunk_buf, chunk_lba, chunk_sectors) != RES_OK) {
       DPRINTF("ERROR: deferred write of %lu sectors at %lu failed\n",
               (unsigned long)chunk_sectors, (unsigned long)chunk_lba);
       write_failed = true;
     }
+    write_open_at = time_us_32();
   }
   return !write_failed;
 }
@@ -85,18 +87,24 @@ static bool usb_mass_flush(void) {
 // the card driver ends the write that it keeps open for a next chunk. Until
 // then the card refuses other commands, such as the one that asks its size.
 static bool usb_mass_sync(void) {
-  bool ok = usb_mass_flush();
+  usb_mass_flush();
   write_open = false;
-  return disk_ioctl(0, CTRL_SYNC, NULL) == RES_OK && ok;
+  // Not disk_ioctl(CTRL_SYNC), which always says RES_OK: the card says only
+  // here, and once, that it could not store the data
+  sd_card_t *card = sd_get_by_num(0);
+  if (card->sync(card) != SD_BLOCK_DEVICE_ERROR_NONE) {
+    DPRINTF("ERROR: the card did not store the last write\n");
+    write_failed = true;
+  }
+  return !write_failed;
 }
 
 void usb_mass_poll(void) {
   usb_mass_flush();
   // A card left with a write open does not answer after a reset of the board,
   // only after a power cycle: don't leave it so when the host stops writing
-  if (write_open && time_us_32() - write_open_at > USB_MASS_WRITE_IDLE_US &&
-      !usb_mass_sync()) {
-    write_failed = true;
+  if (write_open && time_us_32() - write_open_at > USB_MASS_WRITE_IDLE_US) {
+    usb_mass_sync();
   }
   if (!read_ahead_wanted) return;
   read_ahead_wanted = false;
@@ -120,6 +128,8 @@ static int32_t usb_mass_read_chunked(uint8_t lun, uint32_t lba, uint32_t offset,
   }
 
   usb_mass_flush();
+  // The read would end the open write, and take the card's answer to it
+  if (write_open) usb_mass_sync();
 
   if (usb_mass_chunk_aligned(offset, bufsize)) {
     uint32_t first = lba + (offset / sz_sect);
