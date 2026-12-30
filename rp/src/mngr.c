@@ -528,8 +528,9 @@ int mngr_init() {
     }
   }
 
-  // Booster finds no card if a write is left open
-  if (usbInitialized) usb_mass_stop();
+  // Booster finds no card if a write is left open: a computer's, or that of an
+  // upload or a download cut here
+  usb_mass_stop();
 
 #define SLEEP_LOOP_MS 1000
   select_setResetCallback(NULL);      // Disable the reset callback
