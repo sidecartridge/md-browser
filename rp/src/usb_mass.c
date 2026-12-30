@@ -344,7 +344,8 @@ void usb_mass_stop(void) {
 void tud_mount_cb(void) {
   DPRINTF("Device mounted\n");
   mounted = true;
-  write_failed = false;
+  // write_failed stays: a computer that wakes up sets USB up again, and may not
+  // have been told yet. usb_mass_start() clears it at the next cable
 }
 
 // Invoked when device is unmounted

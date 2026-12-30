@@ -48,6 +48,7 @@ static void read_other(void) { tud_msc_read10_cb(0, 9000, 0, data, sizeof(data))
 static void write_other(void) { tud_msc_write10_cb(0, 7000, 0, data, 4096); usb_mass_poll(); }
 static void write_one(void) { tud_msc_write10_cb(0, 7000, 0, data, 512); usb_mass_poll(); }
 static void write_next_to(void) { tud_msc_write10_cb(0, 532, 0, data, 4096); usb_mass_poll(); }
+static void idle_wake(void) { idle(); tud_mount_cb(); }
 static void nothing(void) {}
 static bool sync_ok(void) {
   uint8_t command[16] = {USB_MASS_SCSI_SYNCHRONIZE_CACHE};
@@ -62,6 +63,7 @@ int main(void) {
       {"idle, sync", idle, sync_ok},       {"idle, write", idle, write_ok},
       {"size, eject", ask_size, eject_ok}, {"read, sync", read_other, sync_ok},
       {"elsewhere, sync", write_other, sync_ok}, {"elsewhere, eject", write_other, eject_ok},
+      {"idle, awake, write", idle_wake, write_ok}, {"idle, awake, sync", idle_wake, sync_ok},
       {"one sector, sync", write_one, sync_ok},  {"next to it, sync", write_next_to, sync_ok},
   };
   int wrong = 0;
