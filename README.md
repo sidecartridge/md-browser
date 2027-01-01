@@ -218,6 +218,10 @@ The SPI bus speed (1 MHz – 24 MHz; default is 12.5 MHz) affects all microSD ac
 >
 > **Tip:** 24 MHz is generally safe, but lower the speed if you encounter issues (e.g., 12.5 MHz or 6 MHz). Most modern microSD cards handle these speeds well.
 
+## 🙏 Credits
+
+[EmuMD](https://github.com/neilrackett/emumd), by [Neil Rackett](https://neilrackett.com/atarist), runs this firmware in its own fork of [Hatari](https://www.hatari-emu.org), for development and automatic tests.
+
 ## 📜 License
 
 The source code is licensed under the [GNU General Public License v3.0](LICENSE).

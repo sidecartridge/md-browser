@@ -1,6 +1,7 @@
 # The firmware on this computer (EmuMD)
 
-[EmuMD](https://github.com/neilrackett/emumd) builds this firmware's own C code for the computer you
+[EmuMD](https://github.com/neilrackett/emumd), by [Neil Rackett](https://neilrackett.com/atarist),
+builds this firmware's own C code for the computer you
 work on and runs it in a fork of Hatari, with an emulated Multi-device on the cartridge port. The web
 pages, the web calls, the microSD card (a folder) and downloads all work; no board is needed.
 
