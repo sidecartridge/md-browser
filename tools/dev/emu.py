@@ -31,7 +31,15 @@ import md_settings  # noqa: E402
 
 FIRMWARE = ROOT / "build" / "md-browser.mdfw"
 RUNS = Path(os.environ.get("EMU_RUNS") or DEV / "logs" / "emu")
-TOS = ROOT / "emu" / "tos" / "tos104uk.img"
+TOS = ROOT / "emu" / "tos"
+# Hatari's machine, its TOS, the options it needs, and for a Falcon the video
+# mode it starts in: 640x480 and 640x400, both in 16 colours
+MACHINES = {
+    "st": ("st", "tos104uk.img", [], None),
+    "tt": ("tt", "tos306uk.img", ["--memsize", "4", "--addr24", "off"], None),
+    "falcon-vga": ("falcon", "tos404.img", ["--memsize", "4", "--monitor", "vga", "--dsp", "dummy"], 0x001A),
+    "falcon-rgb": ("falcon", "tos404.img", ["--memsize", "14", "--monitor", "rgb", "--dsp", "dummy"], 0x012A),
+}
 HOST_SEEN_BY_DEVICE = "10.0.2.2"
 _count = itertools.count()
 
@@ -58,22 +66,33 @@ def free_port():
         return s.getsockname()[1]
 
 
+def nvram(mode):
+    """A Falcon's settings memory, as Hatari keeps it: English, and the video mode."""
+    data = bytearray(50)
+    data[8:17] = bytes((17, 46, 32, 1, 255, 0, mode >> 8, mode & 0xFF, 135))
+    total = sum(data[:48]) & 0xFF
+    data[48:] = bytes((~total & 0xFF, total))
+    return bytes(data)
+
+
 def bmp_rows(data):
     start, width, height = (int.from_bytes(data[at:at + 4], "little") for at in (10, 18, 22))
     size = int.from_bytes(data[28:30], "little") // 8
     line = (width * size + 3) // 4 * 4
     zoom = width // 320
     return ["".join("#" if data[start + (height - 1 - y * zoom) * line + x * zoom * size] < 128 else "."
-                    for x in range(320)) for y in range(200)]
+                    for x in range(320)) for y in range(height // zoom)]
 
 
 class Device:
     def __init__(self, port=0, sd=None, settings=None, name="run", flash=None, firmware=FIRMWARE,
-                 file_limit=None):
+                 file_limit=None, machine="st", fast_boot=True):
         self.port = port or free_port()
         self.settings = settings or {}
         self.flash = flash          # a flash image to start from, instead of a blank one
         self.firmware = firmware
+        self.machine = machine      # a name of MACHINES
+        self.fast_boot = fast_boot  # False: TOS tests the memory, as after a power on
         self.file_limit = file_limit  # bytes: writing more to one file fails, as on a full card
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self.dir = RUNS / f"{stamp}-{os.getpid()}-{next(_count)}-{name}"
@@ -82,23 +101,31 @@ class Device:
         self.proc = None
         self.guards = []
 
-    def _hatari(self, flash, *extra):
-        for path in (self.firmware, TOS):
+    def _hatari(self, flash, *extra, machine="st"):
+        kind, tos, options, mode = MACHINES[machine]
+        for path in (self.firmware, TOS / tos):
             if not path.exists():
                 sys.exit(f"emu.py: no {path.relative_to(ROOT)} (see emu/README.md)")
+        # A home of its own: Hatari reads and writes its settings memory there
+        for folder in (".config/hatari", "Library/Application Support/Hatari"):
+            home = self.dir / "home" / folder
+            home.mkdir(parents=True, exist_ok=True)
+            if mode is not None:
+                (home / "hatari.nvram").write_bytes(nvram(mode))
+        env = dict(os.environ, HOME=str(self.dir / "home"), SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
+        env.pop("XDG_CONFIG_HOME", None)
         # Hatari itself, not mdfw run: it ignores SIGTERM, and a leftover would
         # keep the port and answer the next test with the old firmware.
         with open(self.dir / "log.txt", "a") as log:
             limit = [sys.executable, "-c", LIMITED, str(self.file_limit)] if self.file_limit else []
             proc = subprocess.Popen(
-                [*limit, str(hatari()), "--configfile", os.devnull, "--tos", str(TOS), "--machine", "st",
+                [*limit, str(hatari()), "--configfile", os.devnull, "--tos", str(TOS / tos), "--machine", kind, *options,
                  "--harddrive", "none", "--md-sd", str(self.sd), "--md-option", f"flash={flash}",
                  "--cmd-fifo", "commands", "--screenshot-dir", ".", "--screenshot-format", "bmp",
                  "--borders", "off", "--statusbar", "off", "--crop", "on",
-                 "--md-verbose", "on", "--sound", "off", "--fast-boot", "on", "--fast-forward", "on",
+                 "--md-verbose", "on", "--sound", "off", "--fast-boot", "on" if self.fast_boot else "off", "--fast-forward", "on",
                  *extra, "--md-firmware", str(self.firmware)],
-                stdout=log, stderr=subprocess.STDOUT, cwd=self.dir,
-                env=dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy"))
+                stdout=log, stderr=subprocess.STDOUT, cwd=self.dir, env=env)
         # If this script is killed, its end of the pipe closes and the shell
         # takes Hatari down with it.
         self.guards.append(subprocess.Popen(["/bin/sh", "-c", 'read _; kill -9 "$1" 2>/dev/null', "guard", str(proc.pid)],
@@ -112,7 +139,8 @@ class Device:
         self.sd.mkdir(parents=True, exist_ok=True)
         self.dir.mkdir(parents=True, exist_ok=True)
         # A blank flash gets the Booster's set-up on its first boot, with Wi-Fi
-        # off (WIFI_MODE 0): boot once, turn it on, boot again.
+        # off (WIFI_MODE 0): boot once, turn it on, boot again. The first is
+        # always an ST, the fastest: the flash doesn't know the machine.
         seed, flash = self.dir / "seed.bin", self.dir / "flash.bin"
         if self.flash:
             shutil.copyfile(self.flash, seed)
@@ -127,7 +155,7 @@ class Device:
         flash.write_bytes(md_settings.set_values(image, self.settings) if self.settings else image)
         seed.unlink()
         self.proc = self._hatari(flash, "--md-option", f"wifi_forward=tcp:{self.port}:80",
-                                 "--run-vbls", "100000000")
+                                 "--run-vbls", "100000000", machine=self.machine)
         end = time.monotonic() + 60  # a busy computer takes its time
         while True:
             try:
@@ -175,16 +203,27 @@ class Device:
     def get(self, page, timeout=10, **query):
         return json.loads(self.raw(page, timeout=timeout, **query))
 
-    def screen(self):
-        """The ST's screen: 200 strings of 320 characters, '#' where it is black."""
-        old = set(self.dir.glob("*.bmp"))
+    def _command(self, text):
         with open(self.dir / "commands", "w") as fifo:
-            fifo.write("hatari-shortcut screenshot\n")
+            fifo.write(text + "\n")
+
+    def press(self, scancode):
+        """A key of the ST's keyboard, held for a moment."""
+        self._command(f"hatari-event keydown {scancode:#04x}")
+        time.sleep(0.3)
+        self._command(f"hatari-event keyup {scancode:#04x}")
+
+    def screen(self):
+        """The ST's screen: strings of 320 characters, '#' where it is black.
+        200 of them, or 240 in the modes of a TT or a Falcon with 480 lines."""
+        old = set(self.dir.glob("*.bmp"))
+        self._command("hatari-shortcut screenshot")
         end = time.monotonic() + 10
         while time.monotonic() < end:
             for path in set(self.dir.glob("*.bmp")) - old:
                 data = path.read_bytes()
-                if len(data) > 54 and len(data) >= int.from_bytes(data[2:6], "little"):
+                # Its size is the last thing that Hatari writes, 0 until then
+                if len(data) > 54 and len(data) == int.from_bytes(data[2:6], "little"):
                     return bmp_rows(data)
             time.sleep(0.1)
         raise TimeoutError("no picture of the screen")
@@ -205,10 +244,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--sd", help="folder standing in for the microSD card (default: a new one)")
+    ap.add_argument("--machine", choices=MACHINES, default="st")
+    ap.add_argument("--cold", action="store_true", help="with TOS's memory test, as after a power on; "
+                    "Hatari skips it with more than 4 MB")
     ap.add_argument("settings", nargs="*", metavar="KEY=VALUE", help="the app's settings to change")
     args = ap.parse_args()
     changes = dict(s.split("=", 1) for s in args.settings)
-    with Device(port=args.port, sd=args.sd, settings=changes) as dev:
+    with Device(port=args.port, sd=args.sd, settings=changes, machine=args.machine,
+                fast_boot=not args.cold) as dev:
         print(f"{dev.url}\ncard: {dev.sd}\nlog:  {dev.dir}/log.txt\nCtrl-C stops it", flush=True)
         # Until Ctrl-C, or until whoever started this is gone
         parent = os.getppid()

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# check.sh: every check that needs no hardware, in about two minutes.
+# check.sh: every check that needs no hardware, in about four minutes.
 #
 #   tools/dev/check.sh            build the firmware for EmuMD, then all the
 #                                 suites in tools/dev/tests, each on an
