@@ -10,6 +10,7 @@ import emu  # noqa: E402
 
 BLANK, BLACK = "." * 320, "#" * 320
 ESC, SPACE = 0x01, 0x39
+MEGASTE_SPEED = 0xFF8E21
 REZ, CONTERM = 0x44C, 0x484  # TOS: the screen mode, and bit 3: the shift keys with every key
 
 
@@ -83,6 +84,12 @@ class Machines(unittest.TestCase):
 
     def test_mega_ste(self):
         self.check_way_out("megaste", 30)
+        # At 16 MHz and with its cache on, as its desktop can leave it
+        with emu.Device(name="megaste-speed", machine="megaste",
+                        at_start=[f"w b ${MEGASTE_SPEED:x} 3", f"m ${MEGASTE_SPEED:x}-${MEGASTE_SPEED + 1:x}"]) as dev:
+            self.wait(dev, drawn, 30)
+            self.assertRegex(dev.log(), "(?i)ff8e21: 03")
+            self.assertEqual(byte(dev, MEGASTE_SPEED), 0)
 
     def test_tt(self):
         self.check_way_out("tt", 200, mode=4)  # its TOS waits long for a hard disk

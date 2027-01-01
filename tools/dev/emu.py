@@ -89,13 +89,14 @@ def bmp_rows(data):
 
 class Device:
     def __init__(self, port=0, sd=None, settings=None, name="run", flash=None, firmware=FIRMWARE,
-                 file_limit=None, machine="st", fast_boot=True):
+                 file_limit=None, machine="st", fast_boot=True, at_start=()):
         self.port = port or free_port()
         self.settings = settings or {}
         self.flash = flash          # a flash image to start from, instead of a blank one
         self.firmware = firmware
         self.machine = machine      # a name of MACHINES
         self.fast_boot = fast_boot  # False: TOS tests the memory, as after a power on
+        self.at_start = at_start    # debugger commands for when the ST starts the cartridge's code
         self.file_limit = file_limit  # bytes: writing more to one file fails, as on a full card
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self.dir = RUNS / f"{stamp}-{os.getpid()}-{next(_count)}-{name}"
@@ -157,7 +158,12 @@ class Device:
         image = md_settings.set_values(seed.read_bytes(), {"WIFI_MODE": "1"}, md_settings.GLOBAL)
         flash.write_bytes(md_settings.set_values(image, self.settings) if self.settings else image)
         seed.unlink()
-        self.proc = self._hatari(flash, "--md-option", f"wifi_forward=tcp:{self.port}:80",
+        extra = []
+        if self.at_start:
+            (self.dir / "start.ini").write_text("\n".join(self.at_start) + "\n")
+            (self.dir / "points.ini").write_text("b pc & $ffff00 = $fa0000 :once :trace :file start.ini\n")
+            extra = ["--parse", "points.ini"]
+        self.proc = self._hatari(flash, *extra, "--md-option", f"wifi_forward=tcp:{self.port}:80",
                                  "--run-vbls", "100000000", machine=self.machine)
         end = time.monotonic() + 60  # a busy computer takes its time
         while True:
