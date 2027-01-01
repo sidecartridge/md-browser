@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.0.1
+
+### Fixes
+- The screen with the QR code can be read on a TT and a Falcon, also on a TT's large mono monitor. Before, it was several squashed copies. The computer's own screen mode comes back when you go on to the desktop. Based on Neil Rackett's work for the Booster.
+- On a TT, the internal speaker is off while the app's screen is shown, and comes back as it was.
+
+---
+
 ## v3.0.0 (2026-12-30) - A new Floppy DB
 
 The Floppy DB is now a list of games instead of a list of disks. It reads the same collection as the Games Console: more than 2,700 games, tested on an ST and an STE, nearly all with pictures.

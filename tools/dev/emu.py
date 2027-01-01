@@ -36,7 +36,10 @@ TOS = ROOT / "emu" / "tos"
 # mode it starts in: 640x480 and 640x400, both in 16 colours
 MACHINES = {
     "st": ("st", "tos104uk.img", [], None),
+    "st-mono": ("st", "tos104uk.img", ["--monitor", "mono"], None),
+    "megaste": ("megaste", "tos206uk.img", [], None),
     "tt": ("tt", "tos306uk.img", ["--memsize", "4", "--addr24", "off"], None),
+    "tt-mono": ("tt", "tos306uk.img", ["--memsize", "4", "--addr24", "off", "--monitor", "mono"], None),
     "falcon-vga": ("falcon", "tos404.img", ["--memsize", "4", "--monitor", "vga", "--dsp", "dummy"], 0x001A),
     "falcon-rgb": ("falcon", "tos404.img", ["--memsize", "14", "--monitor", "rgb", "--dsp", "dummy"], 0x012A),
 }
@@ -212,6 +215,19 @@ class Device:
         self._command(f"hatari-event keydown {scancode:#04x}")
         time.sleep(0.3)
         self._command(f"hatari-event keyup {scancode:#04x}")
+
+    def debugger(self, command):
+        """What Hatari's debugger answers to a command, such as "m $44c-$44d"."""
+        start = len(self.log())
+        self._command(f"hatari-debug {command}")
+        end = time.monotonic() + 10
+        text = ""
+        while time.monotonic() < end:
+            time.sleep(0.1)
+            before, text = text, self.log()[start:]
+            if text == before and text.count("\n") > 1:  # the command itself, and its answer
+                return text
+        raise TimeoutError(f"no answer to {command}: {text}")
 
     def screen(self):
         """The ST's screen: strings of 320 characters, '#' where it is black.

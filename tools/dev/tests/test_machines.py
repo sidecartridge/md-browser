@@ -1,4 +1,5 @@
 """The app on an ST, a TT and a Falcon: its screen, its keys and its pages."""
+import re
 import sys
 import time
 import unittest
@@ -9,6 +10,7 @@ import emu  # noqa: E402
 
 BLANK, BLACK = "." * 320, "#" * 320
 ESC, SPACE = 0x01, 0x39
+REZ, CONTERM = 0x44C, 0x484  # TOS: the screen mode, and bit 3: the shift keys with every key
 
 
 def shown(rows, wanted):
@@ -26,6 +28,15 @@ def desktop(rows):
     return rows[0] == BLANK and BLACK in rows[8:14]
 
 
+def byte(dev, address):
+    return int(re.search(r": ([0-9a-f]{2})", dev.debugger(f"m ${address:x}-${address + 1:x}"))[1], 16)
+
+
+def port_a(dev):
+    """Register 14 of the sound chip."""
+    return int(re.search(r"Reg \$0E : \$([0-9A-F]{2})", dev.debugger("info ym"))[1], 16)
+
+
 class Machines(unittest.TestCase):
     def wait(self, dev, right, limit):
         end = time.monotonic() + limit
@@ -35,13 +46,24 @@ class Machines(unittest.TestCase):
             time.sleep(0.5)
         return rows
 
-    def check_way_out(self, machine, limit):
+    def check_way_out(self, machine, limit, mode=0):
+        """A key goes on to the desktop, with the computer as its TOS had it: its
+        own screen `mode`, the keyboard's setting and a TT's speaker."""
         with emu.Device(name=machine, machine=machine) as dev:
             (dev.sd / "GAMES").mkdir()
             self.assertIn("GAMES", str(dev.get("ls.cgi", folder="/")))
             self.assertIn(b"</html>", dev.raw("browser_home.shtml"))
             self.wait(dev, drawn, limit)
+            self.assertEqual(byte(dev, REZ), 0)
+            self.assertTrue(byte(dev, CONTERM) & 8)
+            if machine == "tt":
+                self.assertTrue(port_a(dev) & 0x40, "the speaker is on")
             dev.press(SPACE)
+            end = time.monotonic() + 10
+            while (byte(dev, CONTERM) & 8, byte(dev, REZ)) != (0, mode):
+                self.assertLess(time.monotonic(), end, "not as TOS had it")
+            if machine == "tt":
+                self.assertFalse(port_a(dev) & 0x40, "the speaker is off")
             self.wait(dev, desktop, limit)
             self.assertIn("GAMES", str(dev.get("ls.cgi", folder="/")))
             self.assertNotIn("Jumping to the booster", dev.log())
@@ -59,23 +81,25 @@ class Machines(unittest.TestCase):
         self.check_way_out("st", 30)
         self.check_esc("st", 30)
 
+    def test_mega_ste(self):
+        self.check_way_out("megaste", 30)
+
     def test_tt(self):
-        self.check_way_out("tt", 200)  # its TOS waits long for a hard disk
+        self.check_way_out("tt", 200, mode=4)  # its TOS waits long for a hard disk
         self.check_esc("tt", 60)
 
     def test_falcon(self):
-        self.check_way_out("falcon-vga", 120)
+        self.check_way_out("falcon-vga", 120, mode=3)
         self.check_esc("falcon-rgb", 60)
 
     def test_same_screen_as_an_st(self):
         with emu.Device(name="st-screen") as dev:
-            wanted = self.wait(dev, drawn, 15)
-        for machine in ("tt", "falcon-vga", "falcon-rgb"):
+            self.wait(dev, drawn, 15)
+            time.sleep(1)
+            wanted = dev.screen()
+        for machine in ("st-mono", "tt", "tt-mono", "falcon-vga", "falcon-rgb"):
             with self.subTest(machine), emu.Device(name=machine + "-screen", machine=machine) as dev:
-                self.wait(dev, drawn, 60)
-                time.sleep(1)
-                # v3.0.0 takes their modes for an ST's low or high resolution
-                self.assertFalse(shown(dev.screen(), wanted), "cured: make this assertTrue")
+                self.wait(dev, lambda rows: shown(rows, wanted), 60)
 
 
 if __name__ == "__main__":
