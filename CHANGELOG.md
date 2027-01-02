@@ -1,6 +1,6 @@
 # Changelog
 
-## v3.0.1
+## v3.0.1 (2027-01-02)
 
 The start screen and its QR code are now clear on a TT and a Falcon, and the desktop then looks as it always does.
 If the app ever fails to start, hold SELECT for two seconds while you switch on to go straight to Booster.
