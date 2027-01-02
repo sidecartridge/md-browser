@@ -29,21 +29,9 @@ COMMAND_SYNC_USE_DSKBUF                 equ 0       ; Use different disk buffers
 ; Outputs:
 ;   d0.l contains the hardware type as stored in the shared variable SHARED_VARIABLE_HARDWARE_TYPE
 detect_hw:
-	move.l _p_cookies.w,d0      ; Check the cookie-jar to know what type of machine we are running on
-	beq _old_hardware           ; No cookie-jar, so it's a TOS <= 1.04
-	movea.l d0,a0               ; Get the address of the cookie-jar
-_loop_cookie:
-	move.l (a0)+,d0             ; The cookie jar value is zero, so old hardware again
-	beq _old_hardware
-	cmp.l #'_MCH',d0            ; Is it the _MCH cookie?
-	beq.s _found_cookie         ; Yes, so we found the machine type
-	addq.w #4,a0                ; No, so skip the cookie name
-	bra.s _loop_cookie          ; And try the next cookie
-_found_cookie:
-	move.l	(a0)+,d4            ; Get the cookie value
-	bra.s	_save_hw
-_old_hardware:
-    clr.l d4                    ; 0x0000	0x0000	Atari ST (260 ST,520 ST,1040 ST,Mega ST,...)
+	move.l #'_MCH', d1          ; The machine, 0 without a cookie-jar: an old ST
+	bsr find_cookie             ; In main.s
+	move.l d0, d4
 _save_hw:
     move.l d4, -(sp)            ; Save the hardware type    
     move.l #SHARED_VARIABLE_HARDWARE_TYPE, d3   ; D3 Variable index
@@ -94,26 +82,15 @@ get_tos_version:
 ; Outputs:
 ;   d4.l contains the hardware type as stored in the shared variable SHARED_VARIABLE_HARDWARE_TYPE
 set_8mhz_megaste:
-	move.l _p_cookies.w,d0      ; Check the cookie-jar to know what type of machine we are running on
-	beq _old_mch_hardware           ; No cookie-jar, so it's a TOS <= 1.04
-	movea.l d0,a0               ; Get the address of the cookie-jar
-_loop_mch_cookie:
-	move.l (a0)+,d0             ; The cookie jar value is zero, so old hardware again
-	beq _old_mch_hardware
-	cmp.l #'_MCH',d0            ; Is it the _MCH cookie?
-	beq.s _found_mch_cookie         ; Yes, so we found the machine type
-	addq.w #4,a0                ; No, so skip the cookie name
-	bra.s _loop_mch_cookie      ; And try the next cookie
-_found_mch_cookie:
-	move.l	(a0)+,d4            ; Get the cookie value
-	bra.s	_check_megaste
-_old_mch_hardware:
-    clr.l d4                    ; 0x0000	0x0000	Atari ST (260 ST,520 ST,1040 ST,Mega ST,...)
-_check_megaste:
+	move.l #'_MCH', d1          ; The machine, 0 without a cookie-jar: an old ST
+	bsr find_cookie             ; In main.s
+	move.l d0, d4
     cmp.l #COOKIE_JAR_MEGASTE, d4
     beq.s _set_8mhz_megaste
     rts
 _set_8mhz_megaste:
+	st 4(sp)                                       ; The word that pre_auto pushed: there is
+	move.b MEGASTE_SPEED_CACHE_REG.w, 5(sp)        ; a setting to put back, and this is it
 	and.b #%00000001,MEGASTE_SPEED_CACHE_REG.w     ; disable MSTe cache.
 	bclr.b #0,MEGASTE_SPEED_CACHE_REG.w            ; set CPU speed at 8mhz.
     rts

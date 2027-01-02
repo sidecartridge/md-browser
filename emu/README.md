@@ -10,7 +10,7 @@ git submodule update --init emu/emumd pico-sdk pico-extras fatfs-sdk
 git -C pico-sdk submodule update --init lib/lwip lib/mbedtls
 tools/dev/build_hatari_fork.sh            # once, some minutes: CMake, SDL2, a C compiler
 mkdir -p emu/tos                          # your own TOS images, or links to them:
-#   tos104uk.img (ST), tos306uk.img (TT), tos404.img (Falcon)
+#   tos104uk.img (ST), tos206uk.img (Mega STE), tos306uk.img (TT), tos404.img (Falcon)
 
 tools/dev/mdfw.sh build                   # build/md-browser.mdfw
 tools/dev/emu.py                          # http://127.0.0.1:8080 until Ctrl-C
@@ -22,7 +22,7 @@ tools/dev/check.sh                        # every automatic check, about four mi
 `--sd DIR` chooses the card, and `KEY=VALUE` changes one of the app's settings. The scripts need
 Python 3.8 or later, and the page tests Node 22 and Chrome.
 
-`test_machines.py` runs the app on an ST, a TT and a Falcon too (`Device(machine=...)`; `emu.py --machine tt`).
+`test_machines.py` runs the app on an ST, a Mega STE, a TT and a Falcon too (`Device(machine=...)`; `emu.py --machine tt`).
 It can't show what the 68030's caches do to a real cartridge.
 
 ## Content

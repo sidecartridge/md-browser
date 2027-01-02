@@ -14,6 +14,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       STCMD_NO_TTY: 1
+      # The app's own UUID, or the development one
+      APP_UUID: ${{ secrets.APP_UUID || '44444444-4444-4444-8444-444444444444' }}
+    outputs:
+      s3: ${{ steps.s3.outcome }}
     strategy:
       matrix:
         python-version: [ "3.10" ]
@@ -47,9 +51,7 @@ jobs:
         pip install boto3
           
     - name: Run - Build PICO_W release version
-      env:
-        APP_UUID: ${{ secrets.APP_UUID }}
-      run: ./build.sh pico_w Release ${APP_UUID:-44444444-4444-4444-8444-444444444444}
+      run: ./build.sh pico_w Release $APP_UUID
 
     - name: Get current date
       id: build
@@ -90,6 +92,9 @@ jobs:
         make_latest: true
 
     - name: Upload artifacts to S3
+      id: s3
+      # Not a development build
+      if: env.APP_UUID != '44444444-4444-4444-8444-444444444444'
       env:
         AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
         AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -110,4 +115,13 @@ jobs:
             s3.upload_file(local_path, bucket_name, s3_path)
         EOF
 
-  
+  # Booster's list of apps, rebuilt now that this version is uploaded
+  apps-list:
+    needs: build
+    if: needs.build.outputs.s3 == 'success'
+    permissions:
+      contents: read
+    uses: sidecartridge/md-appsbuilder/.github/workflows/nightly.yml@main
+    secrets:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}

@@ -36,7 +36,10 @@ TOS = ROOT / "emu" / "tos"
 # mode it starts in: 640x480 and 640x400, both in 16 colours
 MACHINES = {
     "st": ("st", "tos104uk.img", [], None),
+    "st-mono": ("st", "tos104uk.img", ["--monitor", "mono"], None),
+    "megaste": ("megaste", "tos206uk.img", [], None),
     "tt": ("tt", "tos306uk.img", ["--memsize", "4", "--addr24", "off"], None),
+    "tt-mono": ("tt", "tos306uk.img", ["--memsize", "4", "--addr24", "off", "--monitor", "mono"], None),
     "falcon-vga": ("falcon", "tos404.img", ["--memsize", "4", "--monitor", "vga", "--dsp", "dummy"], 0x001A),
     "falcon-rgb": ("falcon", "tos404.img", ["--memsize", "14", "--monitor", "rgb", "--dsp", "dummy"], 0x012A),
 }
@@ -86,13 +89,14 @@ def bmp_rows(data):
 
 class Device:
     def __init__(self, port=0, sd=None, settings=None, name="run", flash=None, firmware=FIRMWARE,
-                 file_limit=None, machine="st", fast_boot=True):
+                 file_limit=None, machine="st", fast_boot=True, at_start=()):
         self.port = port or free_port()
         self.settings = settings or {}
         self.flash = flash          # a flash image to start from, instead of a blank one
         self.firmware = firmware
         self.machine = machine      # a name of MACHINES
         self.fast_boot = fast_boot  # False: TOS tests the memory, as after a power on
+        self.at_start = at_start    # debugger commands for when the ST starts the cartridge's code
         self.file_limit = file_limit  # bytes: writing more to one file fails, as on a full card
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self.dir = RUNS / f"{stamp}-{os.getpid()}-{next(_count)}-{name}"
@@ -154,7 +158,12 @@ class Device:
         image = md_settings.set_values(seed.read_bytes(), {"WIFI_MODE": "1"}, md_settings.GLOBAL)
         flash.write_bytes(md_settings.set_values(image, self.settings) if self.settings else image)
         seed.unlink()
-        self.proc = self._hatari(flash, "--md-option", f"wifi_forward=tcp:{self.port}:80",
+        extra = []
+        if self.at_start:
+            (self.dir / "start.ini").write_text("\n".join(self.at_start) + "\n")
+            (self.dir / "points.ini").write_text("b pc & $ffff00 = $fa0000 :once :trace :file start.ini\n")
+            extra = ["--parse", "points.ini"]
+        self.proc = self._hatari(flash, *extra, "--md-option", f"wifi_forward=tcp:{self.port}:80",
                                  "--run-vbls", "100000000", machine=self.machine)
         end = time.monotonic() + 60  # a busy computer takes its time
         while True:
@@ -212,6 +221,19 @@ class Device:
         self._command(f"hatari-event keydown {scancode:#04x}")
         time.sleep(0.3)
         self._command(f"hatari-event keyup {scancode:#04x}")
+
+    def debugger(self, command):
+        """What Hatari's debugger answers to a command, such as "m $44c-$44d"."""
+        start = len(self.log())
+        self._command(f"hatari-debug {command}")
+        end = time.monotonic() + 10
+        text = ""
+        while time.monotonic() < end:
+            time.sleep(0.1)
+            before, text = text, self.log()[start:]
+            if text == before and text.count("\n") > 1:  # the command itself, and its answer
+                return text
+        raise TimeoutError(f"no answer to {command}: {text}")
 
     def screen(self):
         """The ST's screen: strings of 320 characters, '#' where it is black.

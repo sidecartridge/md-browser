@@ -1,5 +1,21 @@
 # Changelog
 
+## v3.0.1
+
+The start screen and its QR code are now clear on a TT and a Falcon, and the desktop then looks as it always does.
+If the app ever fails to start, hold SELECT for two seconds while you switch on to go straight to Booster.
+
+### New features
+- Hold SELECT while you switch on to go straight to Booster, even if the app does not start.
+
+### Fixes
+- The screen with the QR code can be read on a TT and a Falcon, also on a TT's large mono monitor. Before, it was several squashed copies. The computer's own screen mode, and a keyboard setting of TOS that the app changes, come back when you go on to the desktop. Based on Neil Rackett's work for the Booster.
+- A Mega STE with a TOS patched to start at 16 MHz, or with the cache on, has them again when you go on to the desktop. Nothing changes with Atari's own TOS, which starts at 8 MHz without the cache.
+- On a TT, the internal speaker is off while the app's screen is shown, and comes back as it was.
+- Going back to Booster no longer risks a freeze when the network sends something at that moment.
+
+---
+
 ## v3.0.0 (2026-12-30) - A new Floppy DB
 
 The Floppy DB is now a list of games instead of a list of disks. It reads the same collection as the Games Console: more than 2,700 games, tested on an ST and an STE, nearly all with pictures.
