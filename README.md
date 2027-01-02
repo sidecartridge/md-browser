@@ -192,7 +192,7 @@ You can also use your SidecarTridge Multi-device as a USB mass storage device. S
 * You can also return to **Booster** from the top menu in the web interface.
 * **Any other key** exits the emulator and boots into the Atari GEM desktop. The web interface remains active.
 * To return to setup, press **SELECT** on your Multi-device and reboot, or power cycle your Atari.
-* **Hold SELECT while you switch on** to go straight to **Booster**, even if the app does not start. Let go when Booster appears: after 10 seconds it erases all the settings.
+* **Hold SELECT, switch on, count to two and let go** to go straight to **Booster**, even if the app does not start. Don't wait for the screen: after 10 seconds all the settings are erased.
 * **Hold SELECT for 10 seconds** to reset your Multi-device to factory settings (useful for troubleshooting or starting fresh).
 
 ### ♻️ System Reset Behavior
