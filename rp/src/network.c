@@ -384,8 +384,6 @@ int network_wifiInit(wifi_mode_t mode) {
     country = getCountryCode(countryEntry->value, &validCountry);
     if (validCountry != NULL) {
       countryStr = validCountry;
-      settings_put_string(gconfig_getContext(), PARAM_WIFI_COUNTRY,
-                          validCountry);
     }
   }
 
