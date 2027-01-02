@@ -90,7 +90,7 @@ class Machines(unittest.TestCase):
 
     def test_mega_ste(self):
         self.check_way_out("megaste", 30)
-        # At 16 MHz and with its cache on, as its desktop can leave it
+        # At 16 MHz and with its cache on, as only a patched TOS starts it
         with emu.Device(name="megaste-speed", machine="megaste",
                         at_start=[f"w b ${MEGASTE_SPEED:x} 3", f"m ${MEGASTE_SPEED:x}-${MEGASTE_SPEED + 1:x}"]) as dev:
             self.wait(dev, drawn, 30)

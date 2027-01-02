@@ -7,7 +7,7 @@
 
 ### Fixes
 - The screen with the QR code can be read on a TT and a Falcon, also on a TT's large mono monitor. Before, it was several squashed copies. The computer's own screen mode, and a keyboard setting of TOS that the app changes, come back when you go on to the desktop. Based on Neil Rackett's work for the Booster.
-- A Mega STE goes back to the speed and cache it had when you go on to the desktop. Before, it stayed at 8 MHz with the cache off.
+- A Mega STE with a TOS patched to start at 16 MHz, or with the cache on, has them again when you go on to the desktop. Nothing changes with Atari's own TOS, which starts at 8 MHz without the cache.
 - On a TT, the internal speaker is off while the app's screen is shown, and comes back as it was.
 - Going back to Booster no longer risks a freeze when the network sends something at that moment.
 
