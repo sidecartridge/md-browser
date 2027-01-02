@@ -13,6 +13,7 @@
 #include "gconfig.h"
 #include "mngr.h"
 #include "reset.h"
+#include "select.h"
 #include "target_firmware.h"
 
 // This is the main.c file for the app or microfirmware. It is the entry point
@@ -110,6 +111,21 @@ int main() {
           (unsigned int)(uintptr_t)&__rom_in_ram_start__, romInRamLength);
 
 #endif
+
+  // SELECT held at power-on: straight to Booster, before any setting is read,
+  // so this way out works whatever is wrong with the app or its settings.
+  // Read a few times, so that noise on the pin doesn't count as a press.
+  select_configure();
+  sleep_ms(1);  // For the pull-down
+  int selectReads = 0;
+  while ((selectReads < 4) && select_detectPush()) {
+    selectReads++;
+    sleep_ms(SELECT_LOOP_DELAY);
+  }
+  if (selectReads == 4) {
+    DPRINTF("SELECT held at power-on. Jump to Booster application\n");
+    reset_jump_to_booster();
+  }
 
   // Load the global configuration parameters
   int err = gconfig_init(CURRENT_APP_UUID_KEY);
