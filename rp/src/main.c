@@ -156,6 +156,12 @@ int main() {
   //
   // Copy the terminal firmware to RAM
   COPY_FIRMWARE_TO_RAM((uint16_t *)target_firmware, target_firmware_length * 2);
+  // Only on the device: EmuMD doesn't copy by DMA
+  DPRINTF("The Atari program in RAM is %s\n",
+          memcmp(&__rom_in_ram_start__, target_firmware,
+                 target_firmware_length * 2) == 0
+              ? "right"
+              : "NOT the one in flash");
 
   // Initialize the terminal emulator PIO programs
   // The communication between the remote (target) computer and the RP2040
