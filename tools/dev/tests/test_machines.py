@@ -11,6 +11,7 @@ import emu  # noqa: E402
 BLANK, BLACK = "." * 320, "#" * 320
 ESC, SPACE = 0x01, 0x39
 MEGASTE_SPEED = 0xFF8E21
+VIDEL = 0xFF8266, 0xFF8267, 0xFF8210, 0xFF8211, 0xFF82C3  # colours, line length, doubling
 REZ, CONTERM = 0x44C, 0x484  # TOS: the screen mode, and bit 3: the shift keys with every key
 
 
@@ -30,7 +31,8 @@ def desktop(rows):
 
 
 def byte(dev, address):
-    return int(re.search(r": ([0-9a-f]{2})", dev.debugger(f"m ${address:x}-${address + 1:x}"))[1], 16)
+    answer = dev.debugger(f"m ${address:x}-${address + 1:x}")
+    return int(re.search(rf"(?i)^{address:08X}: ([0-9a-f]{{2}})", answer, re.M)[1], 16)
 
 
 def port_a(dev):
@@ -50,7 +52,8 @@ class Machines(unittest.TestCase):
     def check_way_out(self, machine, limit, mode=0):
         """A key goes on to the desktop, with the computer as its TOS had it: its
         own screen `mode`, the keyboard's setting and a TT's speaker."""
-        with emu.Device(name=machine, machine=machine) as dev:
+        videl = [f"m ${at:x}-${at + 1:x}" for at in VIDEL] if machine.startswith("falcon") else []
+        with emu.Device(name=machine, machine=machine, at_start=videl) as dev:
             (dev.sd / "GAMES").mkdir()
             self.assertIn("GAMES", str(dev.get("ls.cgi", folder="/")))
             self.assertIn(b"</html>", dev.raw("browser_home.shtml"))
@@ -65,6 +68,9 @@ class Machines(unittest.TestCase):
                 self.assertLess(time.monotonic(), end, "not as TOS had it")
             if machine == "tt":
                 self.assertFalse(port_a(dev) & 0x40, "the speaker is off")
+            if videl:  # its exact mode, not only "a mode of a Falcon"
+                found = [int(re.search(rf"(?i)^{at:08X}: ([0-9a-f]{{2}})", dev.log(), re.M)[1], 16) for at in VIDEL]
+                self.assertEqual([byte(dev, at) for at in VIDEL], found)
             self.wait(dev, desktop, limit)
             self.assertIn("GAMES", str(dev.get("ls.cgi", folder="/")))
             self.assertNotIn("Jumping to the booster", dev.log())
@@ -90,6 +96,9 @@ class Machines(unittest.TestCase):
             self.wait(dev, drawn, 30)
             self.assertRegex(dev.log(), "(?i)ff8e21: 03")
             self.assertEqual(byte(dev, MEGASTE_SPEED), 0)
+            dev.press(SPACE)
+            self.wait(dev, desktop, 30)
+            self.assertEqual(byte(dev, MEGASTE_SPEED), 3)
 
     def test_tt(self):
         self.check_way_out("tt", 200, mode=4)  # its TOS waits long for a hard disk

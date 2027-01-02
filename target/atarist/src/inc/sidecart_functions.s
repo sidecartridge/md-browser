@@ -89,6 +89,8 @@ set_8mhz_megaste:
     beq.s _set_8mhz_megaste
     rts
 _set_8mhz_megaste:
+	st 4(sp)                                       ; The word that pre_auto pushed: there is
+	move.b MEGASTE_SPEED_CACHE_REG.w, 5(sp)        ; a setting to put back, and this is it
 	and.b #%00000001,MEGASTE_SPEED_CACHE_REG.w     ; disable MSTe cache.
 	bclr.b #0,MEGASTE_SPEED_CACHE_REG.w            ; set CPU speed at 8mhz.
     rts

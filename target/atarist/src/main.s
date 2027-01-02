@@ -240,7 +240,9 @@ first:
     even
 
 pre_auto:
-; Disable the MegaSTE cache and 16Mhz
+; Disable the MegaSTE cache and 16Mhz. This word keeps its setting for
+; leave_terminal: a flag, 0 on other machines, and the register.
+	clr.w -(sp)
     jsr set_8mhz_megaste
 
 ; Get the screen memory address to display
@@ -502,10 +504,10 @@ find_cookie:
 end_rom_code:
 	even
 
-; Leave the computer as TOS had it. A subroutine, for any way out: call it once, as
-; it changes d7, and expect d0-d2 and a0-a2 changed too. Call it from the cartridge:
-; the copy under the screen jumps here first (jmp, never bsr: the distance is not the
-; same in the copy), because the change of resolution could write over that copy.
+; Leave the computer as TOS had it and return to TOS. Jump here, once, with
+; pre_auto's word on top of the stack. It is in the cartridge, and not in the copy
+; under the screen, because the change of resolution could write over that copy
+; (jmp, never bsr: the distance is not the same in the copy).
 ; Not before the start has filled a4, a5 and d7, up to the first picture.
 leave_terminal:
 	speaker_restore
@@ -516,6 +518,12 @@ leave_terminal:
 	beq.s .rez_unchanged
 	set_rez a5, a4
 .rez_unchanged:
+	; The Mega STE's speed and cache, last: until here it runs as on the screen
+	tst.b (sp)
+	beq.s .speed_unchanged
+	move.b 1(sp), MEGASTE_SPEED_CACHE_REG.w
+.speed_unchanged:
+	addq.l #2, sp
 	rts
 
 end_pre_auto:
