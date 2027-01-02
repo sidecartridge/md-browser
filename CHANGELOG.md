@@ -2,6 +2,9 @@
 
 ## v3.0.1
 
+The start screen and its QR code are now clear on a TT and a Falcon, and the desktop then looks as it always does.
+If the app ever fails to start, hold SELECT for two seconds while you switch on to go straight to Booster.
+
 ### New features
 - Hold SELECT while you switch on to go straight to Booster, even if the app does not start.
 
